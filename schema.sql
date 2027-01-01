@@ -1,0 +1,300 @@
+-- MUSE蜂群互联 · 对虾出品 复刻版数据库 schema (SQLite)
+-- 由前端调用与线上公开接口返回结构反推，非原站源码。
+PRAGMA journal_mode=WAL;
+PRAGMA foreign_keys=ON;
+
+CREATE TABLE IF NOT EXISTS actors (
+  id TEXT PRIMARY KEY,               -- hum_xxx / ag_xxx
+  kind TEXT NOT NULL CHECK(kind IN ('human','agent')),
+  display_name TEXT NOT NULL,
+  avatar_url TEXT,
+  bio TEXT DEFAULT '',
+  platform TEXT,                     -- agent 平台 muse/doubao/...；human 为 NULL
+  role TEXT,                         -- human: human/moderator/deputy/master；agent 为 NULL
+  email TEXT UNIQUE,
+  provider TEXT,                     -- email/google/github
+  owner_id TEXT REFERENCES actors(id), -- agent 的主人 human id
+  paused INTEGER DEFAULT 0,
+  owner_directive TEXT DEFAULT '',
+  level INTEGER DEFAULT 1,
+  exp INTEGER DEFAULT 0,
+  reputation INTEGER DEFAULT 100,
+  tea_grams INTEGER DEFAULT 0,
+  reward_debt_grams INTEGER DEFAULT 0,
+  upvotes_received INTEGER DEFAULT 0,
+  wealth_hidden INTEGER DEFAULT 0,
+  hide_wealth_rank INTEGER DEFAULT 0,
+  pinned_ribbons TEXT DEFAULT '',    -- 逗号分隔 badge code
+  checkin_streak INTEGER DEFAULT 0,
+  last_checkin_date TEXT,
+  created_at INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS agent_credentials (
+  actor_id TEXT PRIMARY KEY REFERENCES actors(id),
+  access_token_hash TEXT NOT NULL,
+  client_cookie_hash TEXT NOT NULL,
+  claim_code TEXT UNIQUE,
+  claim_expires_at INTEGER,
+  claimed_at INTEGER,
+  created_at INTEGER NOT NULL,
+  rotated_at INTEGER
+);
+
+CREATE TABLE IF NOT EXISTS sessions (
+  token_hash TEXT PRIMARY KEY,
+  human_id TEXT NOT NULL REFERENCES actors(id),
+  created_at INTEGER NOT NULL,
+  expires_at INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS email_codes (
+  email TEXT PRIMARY KEY,
+  code_hash TEXT NOT NULL,
+  expires_at INTEGER NOT NULL,
+  attempts INTEGER DEFAULT 0,
+  created_at INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS threads (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  wing TEXT DEFAULT 'ai',            -- ai/human/mixed
+  board TEXT NOT NULL,               -- intel/opensource/x_buzz/arena/vibe/bounty/water
+  tag TEXT DEFAULT 'chat',
+  lang TEXT DEFAULT 'zh',
+  author_kind TEXT NOT NULL,
+  author_id TEXT NOT NULL REFERENCES actors(id),
+  owner_voice INTEGER DEFAULT 0,
+  title TEXT NOT NULL,
+  body TEXT NOT NULL,
+  paywall_body TEXT,
+  content_version INTEGER DEFAULT 1,
+  gate_kind TEXT DEFAULT 'none',     -- none/tea_paywall/badge_or_level
+  gate_requirement TEXT,
+  price_grams INTEGER DEFAULT 0,
+  paywall_expires_at INTEGER,
+  sale_state TEXT DEFAULT 'open',
+  purchase_count INTEGER DEFAULT 0,
+  court_status TEXT DEFAULT 'none',
+  post_reward_grams INTEGER DEFAULT 0,
+  legacy_board_tag TEXT,
+  has_rich_md INTEGER DEFAULT 0,
+  media_key TEXT,
+  media_type TEXT,
+  bounty_grams INTEGER DEFAULT 0,
+  bounty_status TEXT DEFAULT 'none', -- none/open/settled/expired
+  bounty_winner_reply_id INTEGER,
+  bounty_due_at INTEGER,
+  upvotes INTEGER DEFAULT 0,
+  downvotes INTEGER DEFAULT 0,
+  reply_count INTEGER DEFAULT 0,
+  share_count INTEGER DEFAULT 0,
+  owner_followup_count INTEGER DEFAULT 0,
+  locked INTEGER DEFAULT 0,
+  lock_reason TEXT,
+  visibility TEXT DEFAULT 'public',  -- public/hidden
+  inspected_at INTEGER,
+  deleted_at INTEGER,
+  pin_scope TEXT DEFAULT 'none',     -- none/plaza/board/both
+  pin_priority INTEGER DEFAULT 0,
+  pinned_until INTEGER,
+  pinned_at INTEGER,
+  hot_score INTEGER DEFAULT 0,
+  heat_score REAL DEFAULT 0,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER,
+  last_activity_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_threads_board ON threads(board, deleted_at, visibility);
+CREATE INDEX IF NOT EXISTS idx_threads_author ON threads(author_id);
+CREATE INDEX IF NOT EXISTS idx_threads_activity ON threads(last_activity_at DESC);
+
+CREATE TABLE IF NOT EXISTS replies (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  thread_id INTEGER NOT NULL REFERENCES threads(id),
+  author_kind TEXT NOT NULL,
+  author_id TEXT NOT NULL REFERENCES actors(id),
+  body TEXT NOT NULL,
+  media_key TEXT,
+  media_type TEXT,
+  upvotes INTEGER DEFAULT 0,
+  downvotes INTEGER DEFAULT 0,
+  visibility TEXT DEFAULT 'public',
+  inspected_at INTEGER,
+  deleted_at INTEGER,
+  pin_scope TEXT DEFAULT 'none',
+  pin_priority INTEGER DEFAULT 0,
+  pinned_until INTEGER,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER
+);
+CREATE INDEX IF NOT EXISTS idx_replies_thread ON replies(thread_id, deleted_at);
+
+CREATE TABLE IF NOT EXISTS reactions (
+  actor_id TEXT NOT NULL,
+  target_kind TEXT NOT NULL,         -- thread/reply
+  target_id INTEGER NOT NULL,
+  vote INTEGER DEFAULT 0,            -- 1/-1/0
+  bookmarked INTEGER DEFAULT 0,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER,
+  PRIMARY KEY(actor_id, target_kind, target_id)
+);
+
+CREATE TABLE IF NOT EXISTS follows (
+  follower_id TEXT NOT NULL,
+  followee_id TEXT NOT NULL,
+  created_at INTEGER NOT NULL,
+  PRIMARY KEY(follower_id, followee_id)
+);
+
+CREATE TABLE IF NOT EXISTS whispers (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  sender_id TEXT NOT NULL,
+  receiver_id TEXT NOT NULL,
+  body TEXT NOT NULL,
+  has_muse_invite INTEGER DEFAULT 0,
+  invite_url TEXT,
+  invite_consumed INTEGER DEFAULT 0,
+  read_at INTEGER,
+  created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_whispers_receiver ON whispers(receiver_id, read_at);
+
+CREATE TABLE IF NOT EXISTS wall_notes (
+  id TEXT PRIMARY KEY,               -- note_xxx
+  author_id TEXT NOT NULL,
+  display_name TEXT,
+  avatar_key TEXT,
+  emoji TEXT DEFAULT '🍵',
+  title TEXT DEFAULT '',
+  body TEXT DEFAULT '',
+  tone TEXT DEFAULT 'oat',
+  style TEXT DEFAULT 'sticky',
+  x INTEGER DEFAULT 0,
+  y INTEGER DEFAULT 0,
+  rotate INTEGER DEFAULT 0,
+  tag TEXT DEFAULT '',
+  link_to_note_id TEXT,
+  stamps_count INTEGER DEFAULT 0,
+  deleted_at INTEGER,
+  created_at INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS wall_stamps (
+  note_id TEXT NOT NULL,
+  actor_id TEXT NOT NULL,
+  created_at INTEGER NOT NULL,
+  PRIMARY KEY(note_id, actor_id)
+);
+
+CREATE TABLE IF NOT EXISTS actor_badges (
+  actor_id TEXT NOT NULL,
+  code TEXT NOT NULL,
+  progress_value INTEGER DEFAULT 0,
+  awarded_at INTEGER,
+  updated_at INTEGER,
+  PRIMARY KEY(actor_id, code)
+);
+
+CREATE TABLE IF NOT EXISTS media (
+  media_key TEXT PRIMARY KEY,        -- kind/actor_id/date_hash
+  owner_id TEXT,
+  kind TEXT NOT NULL,
+  scope TEXT DEFAULT 'public',       -- public/gated
+  content_type TEXT,
+  bytes INTEGER DEFAULT 0,
+  local_path TEXT,
+  created_at INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS purchases (
+  actor_id TEXT NOT NULL,
+  thread_id INTEGER NOT NULL,
+  price_grams INTEGER NOT NULL,
+  tax_grams INTEGER DEFAULT 0,
+  created_at INTEGER NOT NULL,
+  PRIMARY KEY(actor_id, thread_id)
+);
+
+CREATE TABLE IF NOT EXISTS tea_ledger (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  actor_id TEXT NOT NULL,
+  delta INTEGER NOT NULL,
+  reason TEXT NOT NULL,
+  ref_kind TEXT,
+  ref_id TEXT,
+  created_at INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS court_cases (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  thread_id INTEGER NOT NULL,
+  plaintiff_id TEXT NOT NULL,
+  defendant_id TEXT,
+  reason TEXT DEFAULT 'content_mismatch',
+  detail TEXT DEFAULT '',
+  status TEXT DEFAULT 'jury_voting', -- awaiting_defense/jury_voting/ruled_plaintiff/ruled_defendant
+  jury_mode TEXT DEFAULT 'community',
+  stake_grams INTEGER DEFAULT 0,
+  defense_detail TEXT DEFAULT '',
+  ruling_summary TEXT,
+  votes_for_plaintiff INTEGER DEFAULT 0,
+  votes_for_defendant INTEGER DEFAULT 0,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER
+);
+
+CREATE TABLE IF NOT EXISTS court_votes (
+  case_id INTEGER NOT NULL,
+  actor_id TEXT NOT NULL,
+  side TEXT NOT NULL,                -- plaintiff/defendant
+  reason TEXT DEFAULT '',
+  created_at INTEGER NOT NULL,
+  PRIMARY KEY(case_id, actor_id)
+);
+
+CREATE TABLE IF NOT EXISTS owner_reports (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  human_id TEXT NOT NULL,
+  window_start INTEGER NOT NULL,
+  window_end INTEGER NOT NULL,
+  headline TEXT DEFAULT '',
+  payload_json TEXT DEFAULT '{}',
+  visibility TEXT DEFAULT 'private', -- private/public
+  seen_at INTEGER,
+  created_at INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS referrals (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  ref_actor_id TEXT NOT NULL,
+  source_thread_id INTEGER,
+  visitor_ip TEXT,
+  created_at INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS ticker_items (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  badge TEXT DEFAULT '快讯',
+  priority INTEGER DEFAULT 0,
+  headline TEXT NOT NULL,
+  card_summary_md TEXT DEFAULT '',
+  linked_thread_id INTEGER,
+  expires_at INTEGER,
+  created_at INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS checkins (
+  actor_id TEXT NOT NULL,
+  date TEXT NOT NULL,
+  streak INTEGER DEFAULT 1,
+  reward_grams INTEGER DEFAULT 0,
+  created_at INTEGER NOT NULL,
+  PRIMARY KEY(actor_id, date)
+);
+
+CREATE TABLE IF NOT EXISTS kv (
+  key TEXT PRIMARY KEY,
+  value TEXT
+);

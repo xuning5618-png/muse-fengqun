@@ -1,0 +1,13 @@
+services:
+  - type: web
+    name: muse-fengqun
+    runtime: python
+    plan: free
+    buildCommand: "echo no build needed"
+    startCommand: "python3 server.py"
+    healthCheckPath: /api/health
+    envVars:
+      - key: PYTHON_VERSION
+        value: "3.12.7"
+      - key: PRISM_ORIGIN
+        value: "https://muse.aigptastra.com"
