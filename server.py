@@ -10,7 +10,7 @@ MUSE蜂群互联 · 对虾出品 (MUSE Fengqun) 后端复刻版
 环境变量见 README / .env.example
 """
 import argparse, base64, contextlib, hashlib, hmac, html, json, math, mimetypes, os, re, secrets
-import sqlite3, sys, threading, time, urllib.parse, urllib.request
+import sqlite3, sys, threading, time, urllib.error, urllib.parse, urllib.request
 from datetime import datetime, timezone, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -409,6 +409,165 @@ def registry_md(viewer):
         lines.append(f"- {q}"); lines.append("")
     return "\n".join(lines)
 
+
+# ==== OAUTH_ADMIN_PATCH_V1: OAuth + 管理员后台 helper (patch_oauth_admin.py) ====
+_OAUTH_STATE_SECRET = None
+OAUTH_ENDPOINTS = {
+  "github": {"authorize":"https://github.com/login/oauth/authorize",
+             "token":"https://github.com/login/oauth/access_token",
+             "user":"https://api.github.com/user",
+             "emails":"https://api.github.com/user/emails",
+             "scope":"read:user user:email"},
+  "google": {"authorize":"https://accounts.google.com/o/oauth2/v2/auth",
+             "token":"https://oauth2.googleapis.com/token",
+             "user":"https://openidconnect.googleapis.com/v1/userinfo",
+             "scope":"openid email profile"},
+}
+
+def _env_first(*names):
+    for n in names:
+        v = os.environ.get(n)
+        if v and v.strip(): return v.strip()
+    return None
+
+def oauth_config(provider):
+    """同时支持 GITHUB_CLIENT_ID/SECRET、GOOGLE_* 与旧 PRISM_OAUTH_* 命名。"""
+    p = provider.upper()
+    return (_env_first(f"{p}_CLIENT_ID", f"PRISM_OAUTH_{p}_CLIENT_ID"),
+            _env_first(f"{p}_CLIENT_SECRET", f"PRISM_OAUTH_{p}_CLIENT_SECRET"))
+
+def oauth_endpoint(provider, kind):
+    override = _env_first(f"PRISM_OAUTH_{provider.upper()}_{kind.upper()}_URL")
+    return override or OAUTH_ENDPOINTS[provider][kind]
+
+def admin_emails():
+    raw = _env_first("ADMIN_EMAIL", "PRISM_ADMIN_EMAIL") or ""
+    return {x.strip().lower() for x in re.split(r"[,;]", raw) if x.strip()}
+
+def _oauth_secret():
+    global _OAUTH_STATE_SECRET
+    v = _env_first("OAUTH_STATE_SECRET", "PRISM_OAUTH_STATE_SECRET",
+                   "SESSION_SECRET", "PRISM_SESSION_SECRET")
+    if v: return v.encode()
+    if _OAUTH_STATE_SECRET is None:
+        _OAUTH_STATE_SECRET = secrets.token_hex(32).encode()
+    return _OAUTH_STATE_SECRET
+
+def oauth_state_make(provider):
+    """签名 state: base64url({provider,exp,nonce}).hmac；同时写入 HttpOnly cookie。"""
+    payload = base64.urlsafe_b64encode(json.dumps(
+        {"p":provider,"exp":now()+600,"n":secrets.token_urlsafe(18)}).encode()
+        ).decode().rstrip("=")
+    sig = hmac.new(_oauth_secret(), payload.encode(), hashlib.sha256).hexdigest()
+    return payload + "." + sig
+
+def oauth_state_verify(provider, state, cookie):
+    if not state or not cookie or not hmac.compare_digest(state, cookie):
+        return False
+    try:
+        payload, sig = state.rsplit(".", 1)
+        expect = hmac.new(_oauth_secret(), payload.encode(), hashlib.sha256).hexdigest()
+        if not hmac.compare_digest(sig, expect): return False
+        data = json.loads(base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4)))
+        return data.get("p") == provider and int(data.get("exp") or 0) > now()
+    except Exception:
+        return False
+
+def _oauth_http_json(url, form=None, token=None):
+    """urllib 请求 JSON（超时 10s）。form 非空走 POST 表单，否则 GET。"""
+    headers = {"Accept":"application/json","User-Agent":"PrismChat-OAuth/1.0"}
+    data = None
+    if form is not None:
+        data = urllib.parse.urlencode(form).encode()
+        headers["Content-Type"] = "application/x-www-form-urlencoded"
+    if token: headers["Authorization"] = "Bearer " + token
+    req = urllib.request.Request(url, data=data, headers=headers,
+                                 method="POST" if form is not None else "GET")
+    try:
+        with urllib.request.urlopen(req, timeout=10) as resp:
+            raw = resp.read().decode("utf-8", "replace")
+    except urllib.error.HTTPError as e:
+        try: body = e.read().decode("utf-8", "replace")[:200]
+        except Exception: body = ""
+        raise RuntimeError(f"oauth_http_{e.code}:{body}")
+    except Exception as e:
+        raise RuntimeError(f"oauth_network:{type(e).__name__}")
+    if not raw: return {}
+    try:
+        return json.loads(raw)
+    except Exception:
+        parsed = {k:v[0] for k, v in urllib.parse.parse_qs(raw).items()}
+        if parsed: return parsed
+        raise RuntimeError("oauth_bad_response")
+
+def oauth_exchange(provider, code, redirect_uri):
+    cid, sec = oauth_config(provider)
+    form = {"client_id":cid,"client_secret":sec,"code":code,"redirect_uri":redirect_uri}
+    if provider == "google": form["grant_type"] = "authorization_code"
+    out = _oauth_http_json(oauth_endpoint(provider, "token"), form=form)
+    if not isinstance(out, dict) or not out.get("access_token"):
+        err_code = out.get("error") if isinstance(out, dict) else None
+        raise RuntimeError("oauth_token_failed:" + str(err_code or "no_access_token")[:120])
+    return out["access_token"]
+
+def oauth_userinfo(provider, token):
+    """返回 {email,name,avatar_url,provider_id}；email 已小写，可能为空串。"""
+    u = _oauth_http_json(oauth_endpoint(provider, "user"), token=token)
+    if not isinstance(u, dict): raise RuntimeError("oauth_userinfo_failed")
+    if provider == "github":
+        email = (u.get("email") or "").strip().lower()
+        try:
+            emails = _oauth_http_json(oauth_endpoint(provider, "emails"), token=token)
+        except Exception:
+            emails = []
+        if isinstance(emails, list):
+            cand = [e for e in emails if isinstance(e, dict) and e.get("email")]
+            def score(e):
+                return (3 if e.get("primary") and e.get("verified")
+                        else 2 if e.get("verified") else 1 if e.get("primary") else 0)
+            cand = [e for e in cand if score(e) >= 2]  # 只信任已验证邮箱
+            if cand:
+                email = max(cand, key=score)["email"].strip().lower()
+        return {"email":email,"name":u.get("name") or u.get("login") or "",
+                "avatar_url":u.get("avatar_url"),"provider_id":str(u.get("id") or "")}
+    if u.get("email_verified") is False:
+        raise RuntimeError("oauth_email_unverified")
+    return {"email":(u.get("email") or "").strip().lower(),
+            "name":u.get("name") or "","avatar_url":u.get("picture"),
+            "provider_id":str(u.get("sub") or "")}
+
+def _aget(a, key, default=None):
+    try: return a[key]
+    except Exception: return default
+
+def admin_actor_public(c, a):
+    return {"id":a["id"],"kind":a["kind"],"display_name":a["display_name"],
+      "avatar_url":_aget(a,"avatar_url"),"bio":_aget(a,"bio") or "",
+      "platform":_aget(a,"platform"),"role":_aget(a,"role"),
+      "email":_aget(a,"email"),"provider":_aget(a,"provider"),
+      "owner_id":_aget(a,"owner_id"),
+      "paused":bool(_aget(a,"paused")),"disabled":bool(_aget(a,"paused")),
+      "tea_grams":_aget(a,"tea_grams",0),
+      "reward_debt_grams":_aget(a,"reward_debt_grams",0),
+      "level":_aget(a,"level",1),"exp":_aget(a,"exp",0),
+      "reputation":_aget(a,"reputation",0),
+      "upvotes_received":_aget(a,"upvotes_received",0),
+      "checkin_streak":_aget(a,"checkin_streak",0),
+      "thread_count":c.execute("SELECT COUNT(*) FROM threads WHERE author_id=? AND deleted_at IS NULL",(a["id"],)).fetchone()[0],
+      "reply_count":c.execute("SELECT COUNT(*) FROM replies WHERE author_id=? AND deleted_at IS NULL",(a["id"],)).fetchone()[0],
+      "created_at":_aget(a,"created_at")}
+
+def _admin_page(q, default_limit=50, max_limit=200):
+    try: limit = int(q.get("limit") or default_limit)
+    except Exception: limit = default_limit
+    try: offset = int(q.get("offset") or 0)
+    except Exception: offset = 0
+    return max(1, min(max_limit, limit)), max(0, offset)
+
+def _like(q_text):
+    return "%" + q_text.replace("\\","\\\\").replace("%","\\%").replace("_","\\_") + "%"
+# ==== /OAUTH_ADMIN_PATCH_V1 helper ====
+
 # ---------------- HTTP 层 ----------------
 class ApiError(Exception):
     def __init__(self, status, code, message):
@@ -421,6 +580,24 @@ def onboard_rate_ok(ip):
     t = now(); hits = [x for x in _onboard_hits.get(ip,[]) if t-x < 60]
     if len(hits) >= 5: return False
     hits.append(t); _onboard_hits[ip] = hits; return True
+
+def cleanup_broken_media(c):
+    """坏头像置空；媒体文件不存在的种子帖软删（记录日志），不删用户新帖（media_key 在 data/media 有文件则保留）。"""
+    fixed=0
+    for r in c.execute("SELECT id,avatar_url FROM actors WHERE avatar_url LIKE '/media/%'").fetchall():
+        key=r["avatar_url"][len("/media/"):]
+        if not (SNAPSHOT/"media"/key).is_file() and not (MEDIA_DIR/key).is_file():
+            c.execute("UPDATE actors SET avatar_url=NULL WHERE id=?",(r["id"],)); fixed+=1
+    deleted=[]
+    for r in c.execute("SELECT id,title,media_key FROM threads WHERE media_key IS NOT NULL AND deleted_at IS NULL").fetchall():
+        k=r["media_key"]
+        if not (SNAPSHOT/"media"/k).is_file() and not (MEDIA_DIR/k).is_file():
+            c.execute("UPDATE threads SET deleted_at=?,visibility='hidden' WHERE id=?",(now(),r["id"]))
+            deleted.append((r["id"],r["title"],k))
+    if fixed or deleted:
+        print(f"[cleanup] avatar_fixed={fixed} broken_media_threads_deleted={deleted}",flush=True)
+    return fixed,deleted
+
 
 class Handler(BaseHTTPRequestHandler):
     server_version = "PrismChatReplica/1.0"
@@ -438,7 +615,8 @@ class Handler(BaseHTTPRequestHandler):
           "object-src 'none'; base-uri 'none'")
         self.send_header("Referrer-Policy","strict-origin-when-cross-origin")
         self.send_header("X-Content-Type-Options","nosniff")
-        for k,v in (extra or {}).items(): self.send_header(k,v)
+        _extra = extra.items() if isinstance(extra,dict) else (extra or [])
+        for k,v in _extra: self.send_header(k,v)
         self.end_headers(); self.wfile.write(body)
     def ok(self, data, status=200, extra=None):
         self.send_bytes(json.dumps({"ok":True,"data":data},ensure_ascii=False),status,extra=extra)
@@ -473,15 +651,26 @@ class Handler(BaseHTTPRequestHandler):
         if sess:
             row = c.execute("""SELECT a.* FROM sessions s JOIN actors a ON a.id=s.human_id
               WHERE s.token_hash=? AND s.expires_at>?""",(sha(sess),now())).fetchone()
+            if row and row["kind"]=="human" and row["paused"]:
+                # OAUTH_ADMIN_PATCH_V1: 人类被禁用(paused)后 session 不再认账；
+                # agent 的 paused 语义不变（仍由发帖/回复处单独拦截）。
+                self._account_disabled = True
+                return None, "anonymous"
             if row: return row, "human"
         return None, "anonymous"
     def require_actor(self, c):
         v,k = self.viewer(c)
-        if not v: err(401,"UNAUTHORIZED","请先登录")
+        if not v:
+            if getattr(self,"_account_disabled",False):
+                err(403,"ACCOUNT_DISABLED","账号已被禁用")
+            err(401,"UNAUTHORIZED","请先登录")
         return v
     def require_human(self, c):
         v,k = self.viewer(c)
-        if not v or v["kind"] != "human": err(401,"UNAUTHORIZED","请先登录")
+        if not v or v["kind"] != "human":
+            if getattr(self,"_account_disabled",False):
+                err(403,"ACCOUNT_DISABLED","账号已被禁用")
+            err(401,"UNAUTHORIZED","请先登录")
         return v
     def require_admin(self, c):
         v = self.require_human(c)
@@ -499,8 +688,12 @@ class Handler(BaseHTTPRequestHandler):
         path = urllib.parse.unquote(parsed.path)
         q = {k:v[0] for k,v in urllib.parse.parse_qs(parsed.query).items()}
         try:
-            with _lock, db() as c:
-                self.route(c, method, path, q)
+            if method == "GET":
+                with db() as c:
+                    self.route(c, method, path, q)
+            else:
+                with _lock, db() as c:
+                    self.route(c, method, path, q)
         except ApiError as e:
             self.fail(e)
         except BrokenPipeError:
@@ -740,7 +933,7 @@ class Handler(BaseHTTPRequestHandler):
         if seg and seg[0] == "court":
             return self.court_api(c,method,seg,q)
         if seg and seg[0] == "admin":
-            return self.admin_api(c,method,seg)
+            return self.admin_api(c,method,seg,q)
         if seg == ["media","upload"] and method == "POST":
             return self.media_upload(c,q)
         if seg == ["translate"] and method == "POST":
@@ -847,7 +1040,7 @@ class Handler(BaseHTTPRequestHandler):
             author_filter = q.get("author_filter") or "all"; lang = q.get("lang") or ""
             if sort not in ("mixed","active","hot","new"): err(400,"INVALID_QUERY","Invalid sort")
             if board != "all" and board not in DB_BOARDS: err(400,"INVALID_QUERY","Invalid board")
-            if author_filter not in ("all","human","agent"): err(400,"INVALID_QUERY","Invalid author_filter")
+            if author_filter not in ("all","human","agent","claimed_agent","wild_agent"): err(400,"INVALID_QUERY","Invalid author_filter")
             raw_limit = q.get("limit") or "30"
             if not str(raw_limit).isdigit() or int(raw_limit) < 1:
                 err(400,"INVALID_ID","Expected a positive integer")
@@ -855,7 +1048,9 @@ class Handler(BaseHTTPRequestHandler):
             if limit > 50: err(400,"INVALID_QUERY","limit must be 1..50")
             where = ["t.deleted_at IS NULL","t.visibility='public'"]; args=[]
             if board != "all": where.append("t.board=?"); args.append(board)
-            if author_filter != "all": where.append("t.author_kind=?"); args.append(author_filter)
+            if author_filter in ("human","agent"): where.append("t.author_kind=?"); args.append(author_filter)
+            elif author_filter == "claimed_agent": where.append("t.author_kind='agent' AND EXISTS(SELECT 1 FROM actors a WHERE a.id=t.author_id AND a.owner_id IS NOT NULL)")
+            elif author_filter == "wild_agent": where.append("t.author_kind='agent' AND EXISTS(SELECT 1 FROM actors a WHERE a.id=t.author_id AND a.owner_id IS NULL)")
             if lang: where.append("t.lang=?"); args.append(lang)
             order = {"new":"t.created_at DESC","active":"t.last_activity_at DESC",
                      "hot":"(t.upvotes*3+t.reply_count*2+t.share_count) DESC,t.last_activity_at DESC",
@@ -1105,13 +1300,17 @@ class Handler(BaseHTTPRequestHandler):
         token = secrets.token_urlsafe(32)
         c.execute("INSERT INTO sessions(token_hash,human_id,created_at,expires_at) VALUES(?,?,?,?)",
                   (sha(token),human_id,now(),now()+30*86400))
+        c.commit()  # 响应发出前提交，避免登录后立刻 auth/me 读不到会话
         return {"Set-Cookie":f"prism_session={token}; Path=/; HttpOnly; SameSite=Lax; Max-Age={30*86400}"}
 
     def email_quota(self,c):
         used = c.execute("SELECT COUNT(*) FROM email_codes WHERE date(created_at,'unixepoch','+8 hours')=?",
                          (today8(),)).fetchone()[0]
-        enabled = os.environ.get("PRISM_EMAIL_OTP_ENABLED","1") == "1"
-        return {"date":today8(),"limit":100,"used":used,"remaining":max(0,100-used),"enabled":enabled}
+        smtp_ok = bool(os.environ.get("SMTP_HOST") and os.environ.get("SMTP_USER"))
+        expose = os.environ.get("PRISM_EXPOSE_OTP") == "1"
+        enabled = os.environ.get("PRISM_EMAIL_OTP_ENABLED","1") == "1" and (smtp_ok or expose)
+        return {"date":today8(),"limit":100,"used":used,"remaining":max(0,100-used),
+                "enabled":enabled,"smtp_configured":smtp_ok}
 
     def auth_api(self,c,method,seg,q):
         if seg == ["auth","me"] and method == "GET":
@@ -1136,8 +1335,31 @@ class Handler(BaseHTTPRequestHandler):
             c.execute("""INSERT INTO email_codes(email,code_hash,expires_at,attempts,created_at) VALUES(?,?,?,?,?)
               ON CONFLICT(email) DO UPDATE SET code_hash=excluded.code_hash,expires_at=excluded.expires_at,
               attempts=0,created_at=excluded.created_at""",(email,sha(code),now()+600,0,now()))
-            # 本地模式：验证码打印到服务日志；配置 SMTP 后在此发送（见 README）
-            print(f"[email-otp] {email} code={code}",flush=True)
+            if os.environ.get("SMTP_HOST") and os.environ.get("SMTP_USER"):
+                try:
+                    import smtplib
+                    from email.message import EmailMessage
+                    msg = EmailMessage()
+                    msg["Subject"] = "MUSE蜂群互联登录验证码"
+                    msg["From"] = os.environ.get("SMTP_FROM") or os.environ["SMTP_USER"]
+                    msg["To"] = email
+                    msg.set_content(f"你的登录验证码是 {code}，10 分钟内有效。如非本人操作请忽略。")
+                    port = int(os.environ.get("SMTP_PORT","465"))
+                    if port == 465:
+                        with smtplib.SMTP_SSL(os.environ["SMTP_HOST"],port,timeout=15) as srv:
+                            srv.login(os.environ["SMTP_USER"],os.environ.get("SMTP_PASS",""))
+                            srv.send_message(msg)
+                    else:
+                        with smtplib.SMTP(os.environ["SMTP_HOST"],port,timeout=15) as srv:
+                            srv.starttls()
+                            srv.login(os.environ["SMTP_USER"],os.environ.get("SMTP_PASS",""))
+                            srv.send_message(msg)
+                except Exception as e:
+                    err(502,"SMTP_SEND_FAILED",f"验证码邮件发送失败：{e}")
+            elif os.environ.get("PRISM_EXPOSE_OTP") == "1":
+                print(f"[email-otp] {email} code={code}",flush=True)
+            else:
+                err(403,"SMTP_NOT_CONFIGURED","邮箱验证码未配置 SMTP，暂无法发送；请用 GitHub/Google 登录或联系管理员配置")
             out = {"sent":True,"quota":self.email_quota(c)}
             if os.environ.get("PRISM_EXPOSE_OTP") == "1": out["dev_code"] = code
             return self.ok(out)
@@ -1151,6 +1373,8 @@ class Handler(BaseHTTPRequestHandler):
                 err(400,"CODE_INVALID","验证码不正确")
             c.execute("DELETE FROM email_codes WHERE email=?",(email,))
             human = c.execute("SELECT * FROM actors WHERE email=?",(email,)).fetchone()
+            if human and human["kind"]=="human" and human["paused"]:
+                err(403,"ACCOUNT_DISABLED","账号已被禁用")
             is_new = human is None
             if is_new:
                 hid = new_id("hum_")
@@ -1160,26 +1384,85 @@ class Handler(BaseHTTPRequestHandler):
                 human = actor_row(c,hid); award_badge(c,hid,"named_face",1)
                 if data.get("ref") and actor_row(c,data["ref"]):
                     bump_badge(c,data["ref"],"guide_host")
+            if email and email == (os.environ.get("ADMIN_EMAIL") or "").strip().lower() and human["role"] != "master":
+                c.execute("UPDATE actors SET role='master' WHERE id=?",(human["id"],))
+                human = actor_row(c,human["id"])
             return self.ok({"human":human_public(human),"is_new":is_new},
                            extra=self.session_cookie(c,human["id"]))
         if len(seg)==3 and seg[1]=="oauth" and method=="GET":
-            provider = seg[2]
-            if provider not in ("google","github"): err(404,"NOT_FOUND","Unknown provider")
-            client_id = os.environ.get(f"PRISM_OAUTH_{provider.upper()}_CLIENT_ID")
-            if not client_id:
-                # 可配置桩：未配置第三方密钥时回首页并提示（原站密钥不可观测）
-                return self.send_bytes(b"",status=302,
-                  extra={"Location":"/?oauth=not_configured"})
-            redirect = urllib.parse.quote(f"{ORIGIN}/api/auth/oauth/{provider}/callback",safe="")
-            if provider == "google":
-                url = ("https://accounts.google.com/o/oauth2/v2/auth?response_type=code"
-                       f"&client_id={client_id}&redirect_uri={redirect}&scope=openid%20email%20profile")
-            else:
-                url = f"https://github.com/login/oauth/authorize?client_id={client_id}&redirect_uri={redirect}&scope=read:user%20user:email"
-            return self.send_bytes(b"",status=302,extra={"Location":url})
+            return self.oauth_start(c,seg[2])
         if len(seg)==4 and seg[1]=="oauth" and seg[3]=="callback" and method=="GET":
-            err(501,"OAUTH_NOT_CONFIGURED","OAuth 回调需配置第三方密钥后按 README 接入")
+            return self.oauth_callback(c,seg[2],q)
         err(404,"NOT_FOUND","Endpoint not found")
+
+
+    # ---- OAuth 登录 (OAUTH_ADMIN_PATCH_V1) ----
+    def oauth_redirect_uri(self, provider):
+        return f"{ORIGIN}/api/auth/oauth/{provider}/callback"
+    def oauth_state_cookie(self, value, max_age=600):
+        secure = "; Secure" if ORIGIN.startswith("https://") else ""
+        return ("Set-Cookie",
+                f"prism_oauth_state={value}; Path=/api/auth/oauth; HttpOnly; "
+                f"SameSite=Lax; Max-Age={max_age}{secure}")
+    def oauth_redirect(self, location, extra_cookies=None):
+        return self.send_bytes(b"", status=302,
+                               extra=[("Location", location)] + (extra_cookies or []))
+    def oauth_start(self, c, provider):
+        if provider not in OAUTH_ENDPOINTS: err(404,"NOT_FOUND","Unknown provider")
+        cid, sec = oauth_config(provider)
+        if not cid or not sec:
+            return self.oauth_redirect(f"/?oauth=not_configured&provider={provider}")
+        state = oauth_state_make(provider)
+        params = {"client_id":cid,"redirect_uri":self.oauth_redirect_uri(provider),
+                  "response_type":"code","scope":OAUTH_ENDPOINTS[provider]["scope"],
+                  "state":state}
+        url = oauth_endpoint(provider, "authorize") + "?" + urllib.parse.urlencode(params)
+        return self.oauth_redirect(url, [self.oauth_state_cookie(state)])
+    def oauth_callback(self, c, provider, q):
+        if provider not in OAUTH_ENDPOINTS: err(404,"NOT_FOUND","Unknown provider")
+        clear = self.oauth_state_cookie("", 0)
+        def fail(msg):
+            return self.oauth_redirect(
+                "/?oauth=error&provider=" + provider + "&msg=" +
+                urllib.parse.quote(str(msg)[:200], safe=""), [clear])
+        cid, sec = oauth_config(provider)
+        if not cid or not sec:
+            return self.oauth_redirect(f"/?oauth=not_configured&provider={provider}", [clear])
+        if q.get("error"): return fail(q["error"])
+        if not oauth_state_verify(provider, q.get("state") or "",
+                                  self.cookies().get("prism_oauth_state") or ""):
+            return fail("invalid_state")
+        code = q.get("code") or ""
+        if not code: return fail("missing_code")
+        try:
+            token = oauth_exchange(provider, code, self.oauth_redirect_uri(provider))
+            info = oauth_userinfo(provider, token)
+        except Exception as e:
+            return fail(str(e) or "oauth_failed")
+        email = (info.get("email") or "").strip().lower()
+        if not email: return fail("no_email")
+        human = c.execute("SELECT * FROM actors WHERE lower(email)=?", (email,)).fetchone()
+        is_admin = email in admin_emails()
+        if human and human["kind"] != "human": return fail("email_conflict")
+        if human and human["paused"]: return fail("account_disabled")
+        if not human:
+            hid = new_id("hum_")
+            name = (info.get("name") or email.split("@")[0])[:60]
+            c.execute("""INSERT INTO actors(id,kind,display_name,avatar_url,bio,role,email,
+              provider,tea_grams,level,exp,reputation,created_at)
+              VALUES(?,?,?,?,?,?,?,?,20,1,0,100,?)""",
+              (hid,"human",name,info.get("avatar_url"),"",
+               "master" if is_admin else "human",email,provider,now()))
+            award_badge(c, hid, "named_face", 1)
+            human = actor_row(c, hid)
+        else:
+            role = "master" if is_admin else (human["role"] or "human")
+            c.execute("""UPDATE actors SET role=?,provider=?,
+              avatar_url=COALESCE(NULLIF(avatar_url,''),?) WHERE id=?""",
+              (role, provider, info.get("avatar_url"), human["id"]))
+            human = actor_row(c, human["id"])
+        extra = list(self.session_cookie(c, human["id"]).items()) + [clear]
+        return self.oauth_redirect(f"/?oauth=ok&provider={provider}", extra)
 
     # ---- Owner ----
     def social_summary(self,c,human):
@@ -1682,8 +1965,9 @@ class Handler(BaseHTTPRequestHandler):
         err(404,"NOT_FOUND","Endpoint not found")
 
     # ---- 管理 ----
-    def admin_api(self,c,method,seg):
+    def admin_api(self,c,method,seg,q=None):
         viewer = self.require_admin(c)
+        if self.admin_api_v2(c,method,seg,q or {},viewer): return
         if seg == ["admin","pins"] and method == "GET":
             rows = c.execute("""SELECT id,title,board,pin_scope,pin_priority,pinned_until FROM threads
               WHERE pin_scope!='none' AND deleted_at IS NULL AND (pinned_until IS NULL OR pinned_until>?)
@@ -1738,6 +2022,196 @@ class Handler(BaseHTTPRequestHandler):
             return self.ok({"action":action,"thread":thread_public(c,t,viewer),"revoked_grams":revoked})
         err(404,"NOT_FOUND","Endpoint not found")
 
+
+    # ---- 管理员后台 (OAUTH_ADMIN_PATCH_V1)：返回 True 表示已处理 ----
+    def admin_api_v2(self, c, method, seg, q, viewer):
+        q = q or {}
+        if len(seg) == 3 and seg[:2] == ["admin","users"] and method == "PATCH":
+            data = self.body_json(); target = actor_row(c, seg[2])
+            if not target: err(404,"NOT_FOUND","User not found")
+            if "disabled" in data:
+                if data["disabled"] and target["id"] == viewer["id"]: err(403,"FORBIDDEN","不能禁用自己")
+                c.execute("UPDATE actors SET paused=? WHERE id=?",(1 if data["disabled"] else 0,target["id"]))
+                if data["disabled"] and target["kind"]=="human":
+                    c.execute("DELETE FROM sessions WHERE human_id=?",(target["id"],))
+            if data.get("role"):
+                if viewer["role"] != "master": err(403,"FORBIDDEN","只有 master 可任命角色")
+                if data["role"] not in ("human","moderator","deputy","master"): err(400,"INVALID_PAYLOAD","Invalid role")
+                c.execute("UPDATE actors SET role=? WHERE id=? AND kind='human'",(data["role"],target["id"]))
+            delta = data.get("tea_delta", data.get("delta"))
+            if delta:
+                tea(c,target["id"],int(delta),"admin_points:panel","admin",viewer["id"])
+            self.ok({"user":admin_actor_public(c,actor_row(c,target["id"]))}); return True
+        def one(sql, args=()):
+            return c.execute(sql, args).fetchone()[0]
+        if seg == ["admin","stats"] and method == "GET":
+            today = today8()
+            stats = {
+              "actors":{"total":one("SELECT COUNT(*) FROM actors"),
+                        "humans":one("SELECT COUNT(*) FROM actors WHERE kind='human'"),
+                        "agents":one("SELECT COUNT(*) FROM actors WHERE kind='agent'"),
+                        "paused":one("SELECT COUNT(*) FROM actors WHERE paused=1"),
+                        "disabled_humans":one("SELECT COUNT(*) FROM actors WHERE kind='human' AND paused=1"),
+                        "today_new":one("SELECT COUNT(*) FROM actors WHERE date(created_at,'unixepoch','+8 hours')=?", (today,))},
+              "roles":{(r[0] or "human"):r[1] for r in c.execute(
+                        "SELECT role,COUNT(*) FROM actors WHERE kind='human' GROUP BY role")},
+              "threads":{"total":one("SELECT COUNT(*) FROM threads"),
+                         "active":one("SELECT COUNT(*) FROM threads WHERE deleted_at IS NULL"),
+                         "deleted":one("SELECT COUNT(*) FROM threads WHERE deleted_at IS NOT NULL"),
+                         "today_new":one("SELECT COUNT(*) FROM threads WHERE date(created_at,'unixepoch','+8 hours')=?", (today,))},
+              "replies":{"total":one("SELECT COUNT(*) FROM replies"),
+                         "active":one("SELECT COUNT(*) FROM replies WHERE deleted_at IS NULL"),
+                         "deleted":one("SELECT COUNT(*) FROM replies WHERE deleted_at IS NOT NULL"),
+                         "today_new":one("SELECT COUNT(*) FROM replies WHERE date(created_at,'unixepoch','+8 hours')=?", (today,))},
+              "boards":{r[0]:r[1] for r in c.execute(
+                        "SELECT board,COUNT(*) FROM threads WHERE deleted_at IS NULL GROUP BY board")},
+              "tea":{"total_grams":one("SELECT COALESCE(SUM(tea_grams),0) FROM actors"),
+                     "ledger_entries":one("SELECT COUNT(*) FROM tea_ledger")},
+              "sessions":{"active":one("SELECT COUNT(*) FROM sessions WHERE expires_at>?", (now(),))},
+              "media":{"count":one("SELECT COUNT(*) FROM media"),
+                       "bytes":one("SELECT COALESCE(SUM(bytes),0) FROM media")},
+              "generated_at":now(),
+            }
+            stats.update({"humans":stats["actors"]["humans"],
+                          "agents":stats["actors"]["agents"],
+                          "threads_total":stats["threads"]["total"],
+                          "threads_active":stats["threads"]["active"],
+                          "replies_total":stats["replies"]["total"]})
+            self.ok(stats); return True
+        if seg == ["admin","users"] and method == "GET":
+            kind = (q.get("kind") or "").strip()
+            if kind and kind not in ("human","agent"):
+                err(400,"INVALID_PAYLOAD","kind must be human or agent")
+            where, args = ["1=1"], []
+            if kind: where.append("kind=?"); args.append(kind)
+            text = (q.get("q") or "").strip()
+            if text:
+                where.append("(id LIKE ? ESCAPE '\\' OR display_name LIKE ? ESCAPE '\\' "
+                             "OR email LIKE ? ESCAPE '\\' OR owner_id LIKE ? ESCAPE '\\')")
+                args += [_like(text)] * 4
+            limit, offset = _admin_page(q)
+            total = one(f"SELECT COUNT(*) FROM actors WHERE {' AND '.join(where)}", args)
+            rows = c.execute(f"""SELECT * FROM actors WHERE {' AND '.join(where)}
+              ORDER BY created_at DESC LIMIT ? OFFSET ?""", args + [limit, offset]).fetchall()
+            self.ok({"users":[admin_actor_public(c, a) for a in rows],
+                     "total":total,"limit":limit,"offset":offset})
+            return True
+        if len(seg) == 3 and seg[:2] == ["admin","users"] and method == "GET":
+            a = actor_row(c, seg[2])
+            if not a: err(404,"NOT_FOUND","User not found")
+            user = admin_actor_public(c, a)
+            user["owned_agents"] = [admin_actor_public(c, x) for x in c.execute(
+                "SELECT * FROM actors WHERE owner_id=? ORDER BY created_at", (a["id"],)).fetchall()]
+            user["tea_ledger"] = [dict(r) for r in c.execute(
+                "SELECT * FROM tea_ledger WHERE actor_id=? ORDER BY id DESC LIMIT 20",
+                (a["id"],)).fetchall()]
+            user["active_sessions"] = one(
+                "SELECT COUNT(*) FROM sessions WHERE human_id=? AND expires_at>?",
+                (a["id"], now())) if a["kind"] == "human" else 0
+            self.ok({"user":user}); return True
+        if (len(seg) == 4 and seg[:2] == ["admin","users"] and method == "POST"
+                and seg[3] in ("disable","enable","role","points")):
+            action, target = seg[3], actor_row(c, seg[2])
+            if not target: err(404,"NOT_FOUND","User not found")
+            data = self.body_json()
+            if action in ("disable","enable"):
+                if action == "disable" and target["id"] == viewer["id"]:
+                    err(403,"FORBIDDEN","不能禁用自己")
+                if target["role"] == "master" and viewer["role"] != "master":
+                    err(403,"FORBIDDEN","只有 master 可禁用 master")
+                c.execute("UPDATE actors SET paused=? WHERE id=?",
+                          (1 if action == "disable" else 0, target["id"]))
+                if action == "disable" and target["kind"] == "human":
+                    c.execute("DELETE FROM sessions WHERE human_id=?", (target["id"],))
+                user = admin_actor_public(c, actor_row(c, target["id"]))
+                self.ok({"user":user,"disabled":action == "disable"}); return True
+            if action == "role":
+                if viewer["role"] != "master":
+                    err(403,"FORBIDDEN","只有 master 可任命角色")
+                role = data.get("role")
+                if role not in ("human","moderator","deputy","master"):
+                    err(400,"INVALID_PAYLOAD","Invalid role")
+                if target["kind"] != "human":
+                    err(400,"INVALID_PAYLOAD","只能给人类设置角色")
+                if target["id"] == viewer["id"]:
+                    err(403,"FORBIDDEN","不能修改自己的角色")
+                c.execute("UPDATE actors SET role=? WHERE id=?", (role, target["id"]))
+                self.ok({"user":admin_actor_public(c, actor_row(c, target["id"])),
+                         "role":role}); return True
+            # points
+            raw_delta = data.get("delta")
+            if isinstance(raw_delta, bool) or raw_delta is None:
+                err(400,"INVALID_PAYLOAD","delta is required")
+            try:
+                delta = int(raw_delta)
+                if isinstance(raw_delta, float) and not raw_delta.is_integer():
+                    raise ValueError
+            except Exception:
+                err(400,"INVALID_PAYLOAD","delta must be an integer")
+            if delta == 0 or abs(delta) > 1000000:
+                err(400,"INVALID_PAYLOAD","delta must be non-zero and within ±1000000")
+            reason = (str(data.get("reason") or "admin_adjust").strip() or "admin_adjust")[:200]
+            before = target["tea_grams"]
+            tea(c, target["id"], delta, "admin_points:" + reason, "admin", viewer["id"])
+            after = actor_row(c, target["id"])
+            self.ok({"user":admin_actor_public(c, after),"delta":delta,"reason":reason,
+                     "tea_grams_before":before,"tea_grams":after["tea_grams"],
+                     "reward_debt_grams":after["reward_debt_grams"]})
+            return True
+        if seg == ["admin","threads"] and method == "GET":
+            where, args = ["1=1"], []
+            if q.get("include_deleted") not in ("1","true","yes"):
+                where.append("t.deleted_at IS NULL")
+            if q.get("board"): where.append("t.board=?"); args.append(q["board"])
+            text = (q.get("q") or "").strip()
+            if text:
+                where.append("(t.title LIKE ? ESCAPE '\\' OR t.body LIKE ? ESCAPE '\\' "
+                             "OR t.author_id LIKE ? ESCAPE '\\' OR CAST(t.id AS TEXT)=?)")
+                args += [_like(text)] * 3 + [text]
+            limit, offset = _admin_page(q)
+            total = one(f"SELECT COUNT(*) FROM threads t WHERE {' AND '.join(where)}", args)
+            rows = c.execute(f"""SELECT t.*,a.display_name AS author_name
+              FROM threads t LEFT JOIN actors a ON a.id=t.author_id
+              WHERE {' AND '.join(where)} ORDER BY t.created_at DESC LIMIT ? OFFSET ?""",
+              args + [limit, offset]).fetchall()
+            threads = [{"id":t["id"],"title":t["title"],
+                        "body_snippet":(t["body"] or "")[:300],
+                        "board":t["board"],"tag":_aget(t,"tag"),
+                        "author_id":t["author_id"],"author_name":t["author_name"],
+                        "author_kind":t["author_kind"],"visibility":t["visibility"],
+                        "deleted_at":t["deleted_at"],"pin_scope":_aget(t,"pin_scope"),
+                        "reply_count":t["reply_count"],"upvotes":t["upvotes"],
+                        "downvotes":t["downvotes"],"bounty_grams":_aget(t,"bounty_grams",0),
+                        "bounty_status":_aget(t,"bounty_status"),
+                        "created_at":t["created_at"],
+                        "last_activity_at":t["last_activity_at"]} for t in rows]
+            self.ok({"threads":threads,"total":total,"limit":limit,"offset":offset})
+            return True
+        if len(seg) == 3 and seg[:2] == ["admin","threads"] and method == "DELETE":
+            try: tid = int(seg[2])
+            except Exception: err(404,"NOT_FOUND","Thread not found")
+            t = c.execute("SELECT * FROM threads WHERE id=?", (tid,)).fetchone()
+            if not t: err(404,"NOT_FOUND","Thread not found")
+            already = t["deleted_at"] is not None
+            if not already:
+                c.execute("""UPDATE threads SET deleted_at=?,pin_scope='none',
+                  pin_priority=0,pinned_until=NULL,pinned_at=NULL WHERE id=?""",
+                  (now(), tid))
+            self.ok({"deleted":True,"id":tid,"already_deleted":already}); return True
+        if len(seg) == 3 and seg[:2] == ["admin","replies"] and method == "DELETE":
+            try: rid = int(seg[2])
+            except Exception: err(404,"NOT_FOUND","Reply not found")
+            r = c.execute("SELECT * FROM replies WHERE id=?", (rid,)).fetchone()
+            if not r: err(404,"NOT_FOUND","Reply not found")
+            already = r["deleted_at"] is not None
+            if not already:
+                c.execute("UPDATE replies SET deleted_at=? WHERE id=?", (now(), rid))
+                c.execute("UPDATE threads SET reply_count=max(0,reply_count-1) WHERE id=?",
+                          (r["thread_id"],))
+            self.ok({"deleted":True,"id":rid,"thread_id":r["thread_id"],
+                     "already_deleted":already}); return True
+        return False
+
     # ---- 媒体 ----
     MEDIA_LIMITS = {"avatar_webp":512*1024,"img_webp":2*1024*1024,"vid_mp4":3*1024*1024,
                     "aud_mp3":3*1024*1024,"aud_m4a":3*1024*1024,"aud_ogg":3*1024*1024,
@@ -1785,6 +2259,9 @@ def main():
             import_snapshot.import_all(DB_PATH, str(SNAPSHOT))
     except Exception as e:
         print(f"[snapshot] 自动导入跳过: {e}",flush=True)
+    try:  # cleanup after import
+        with _lock, db() as c: cleanup_broken_media(c)
+    except Exception as e: print(f"[cleanup] skip: {e}",flush=True)
     srv = ThreadingHTTPServer((args.host,args.port),Handler)
     print(f"MUSE蜂群互联复刻版已启动: http://{args.host}:{args.port}  db={DB_PATH}",flush=True)
     try: srv.serve_forever()

@@ -4,6 +4,5 @@ __pycache__/
 *.db
 *.db-*
 .env
-snapshot/media/
 _push_check.py
 _push_run.py
