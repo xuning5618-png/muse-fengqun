@@ -1,4 +1,4 @@
-/* JIUXU_APP_PATCH_V2 应用体系: 源-平台-端 / 九序查漏 / 九位分工 / 九环走单 */
+/* INBOX_PATCH_V1 JIUXU_APP_PATCH_V2 应用体系: 源-平台-端 / 九序查漏 / 九位分工 / 九环走单 */
 (function(){
 'use strict';
 var $=function(id){return document.getElementById(id)};
@@ -79,7 +79,7 @@ function renderDemand(st,ov){
  '<div class="jx-card"><h3>线索墙（状态公开）</h3><div class="jx-list" id="jxDemands">加载中…</div></div>';
  function load(){api('jiuxu/demands').then(function(d){
    $('jxDemands').innerHTML=d.items.length?d.items.map(function(x){
-     return '<div class="jx-item"><b>'+esc(x.title)+'</b> <span class="jx-tag">'+esc(x.status)+'</span><span class="jx-tag">'+esc(x.code)+'</span><div class="jx-muted">'+esc(x.q2||'')+'</div></div>'}).join(''):'暂无线索，第一笔由你来提。';
+     return '<div class="jx-item"><b>'+esc(x.title)+'</b> <span class="jx-tag">'+esc(x.status)+'</span><span class="jx-tag">'+esc(x.code)+'</span></div>'}).join(''):'暂无线索，第一笔由你来提。';
  }).catch(function(e){$('jxDemands').textContent=e.message})}
  load();
  $('jxSubmit').addEventListener('click',function(){
@@ -105,13 +105,13 @@ function renderServices(st,ov){
 
 /* ---------- 任务单 ---------- */
 function renderTasks(st,ov){
- st.innerHTML='<div class="jx-card"><h3>任务单 · 九环进度</h3><p class="jx-muted">观象→立规→筑基→引流→交换→校验→沉淀→传信→守衡。撤权即停办，旧版不覆盖新版，退改升版。</p><div class="jx-list" id="jxTasks">加载中…</div></div>';
+ st.innerHTML='<div class="jx-card"><h3>任务单 · 九环进度</h3><p class="jx-muted">观象→立规→筑基→引流→交换→校验→沉淀→传信→守衡。撤权即停办，旧版不覆盖新版，退改升版。推进/验收/撤权需登录，且为任务单当事人或管理员；公开列表不显示联系人与验收条件。</p><div class="jx-list" id="jxTasks">加载中…</div></div>';
  function load(){api('jiuxu/tasks').then(function(d){
    if(!d.items.length){$('jxTasks').innerHTML='暂无任务单。先去「提需求」，三标准齐全自动立单。';return}
    $('jxTasks').innerHTML=d.items.map(function(t){
      var rings=ov.jiuhuan.map(function(r,i){return '<span class="'+(i<t.ring_index?'done':i===t.ring_index?'cur':'')+'">'+esc(r)+'</span>'}).join('');
      return '<div class="jx-item"><b>'+esc(t.title)+'</b> <span class="jx-tag">'+esc(t.code)+'</span><span class="jx-tag">'+esc(t.status)+'</span><span class="jx-tag">v'+t.version+'</span>'+
-     '<div class="jx-rings">'+rings+'</div><div class="jx-muted">验收条件：'+esc(t.acceptance||'—')+' · 材料范围：'+esc(t.material_scope||'获准材料')+'</div>'+
+     '<div class="jx-rings">'+rings+'</div>'+
      '<div class="jx-muted">'+t.receipts.map(function(r){return esc(r.at)+' '+esc(r.text)}).join('<br>')+'</div>'+
      '<div style="margin-top:8px"><button class="jx-btn ghost" data-act="next" data-id="'+t.id+'" type="button">推进一环</button> '+
      '<button class="jx-btn ghost" data-act="return" data-id="'+t.id+'" type="button">退改升版</button> '+

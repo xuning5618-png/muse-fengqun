@@ -1,16 +1,25 @@
 import sys,os,json,urllib.request,pathlib,subprocess,time,tempfile
 sys.stdout.reconfigure(encoding="utf-8",errors="replace")
 root=pathlib.Path(r"D:\MUSE\prismos-recovery")
-env=dict(os.environ); env["PRISM_DB"]=str(root/"data"/"test_jiuxu.db"); env["PRISM_EXPOSE_OTP"]="1"
+env=dict(os.environ); env["PRISM_DB"]=str(root/"data"/"test_jiuxu.db"); env["PRISM_EXPOSE_OTP"]="1"; env["ADMIN_EMAIL"]="boss@test.local"  # INBOX_PATCH_V1
 try: os.remove(env["PRISM_DB"])
 except: pass
 proc=subprocess.Popen([sys.executable,"server.py","--port","8797"],cwd=root,env=env,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True)
+CK=[None]
 def req(method,path,body=None):
     data=json.dumps(body).encode() if body is not None else None
-    r=urllib.request.Request("http://127.0.0.1:8797"+path,data=data,method=method,headers={"Content-Type":"application/json"})
+    h={"Content-Type":"application/json"}
+    if CK[0]: h["Cookie"]=CK[0]
+    r=urllib.request.Request("http://127.0.0.1:8797"+path,data=data,method=method,headers=h)
     try:
-        with urllib.request.urlopen(r,timeout=10) as resp: return resp.status,json.loads(resp.read())
+        with urllib.request.urlopen(r,timeout=10) as resp:
+            ck_=resp.headers.get("Set-Cookie","")
+            if ck_.startswith("prism_session=") and len(ck_)>20: CK[0]=ck_.split(";")[0]
+            return resp.status,json.loads(resp.read())
     except urllib.error.HTTPError as e: return e.code,json.loads(e.read())
+def login_boss():
+    s,d=req("POST","/api/auth/email/request",{"email":"boss@test.local"})
+    req("POST","/api/auth/email/verify",{"email":"boss@test.local","code":d["data"]["dev_code"]})
 try:
     for _ in range(50):
         try:
@@ -34,6 +43,8 @@ try:
     s,d2=req("POST","/api/jiuxu/demands",{"title":"dup","client_token":"t2"})
     ck("idempotent",d2["data"].get("reused")==True)
     s,d=req("GET","/api/jiuxu/tasks"); tid=d["data"]["items"][0]["id"]; ck("task-created",len(d["data"]["items"])==1)
+    s,d=req("POST",f"/api/jiuxu/tasks/{tid}/advance",{"action":"next"}); ck("advance-anon-401",s==401)
+    login_boss()
     s,d=req("POST",f"/api/jiuxu/tasks/{tid}/advance",{"action":"accept","checklist":[True]})
     ck("accept-too-early",s==400)
     for _ in range(4): s,d=req("POST",f"/api/jiuxu/tasks/{tid}/advance",{"action":"next"})
@@ -53,7 +64,7 @@ try:
     ck("hero-arch","蜂群真社会体系" in js and "提需求" in js)
     ck("no-book-ui",not any(w in js for w in ("金句","语录速查","精选页","申请试读","三卷导读","关于作者")))
     ck("app-ui","应用体系" in js and "九序查漏" in js and "规则写死" in js)
-    ck("nav-app","应用体系" in html and "关于本站" in html and "jiuxu.js?v=3-rename" in html)
+    ck("nav-app","应用体系" in html and "关于本站" in html and "jiuxu.js?v=4-inbox" in html)
     print(f"TOTAL {sum(c for _,c in checks)}/{len(checks)}")
 finally:
     proc.terminate()

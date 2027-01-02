@@ -1228,6 +1228,45 @@ def ensure_jiuxu(c):
       id INTEGER PRIMARY KEY AUTOINCREMENT, encounter TEXT, found TEXT,
       want TEXT, change_note TEXT, invite_state TEXT, created_by TEXT, created_at INTEGER);
     """)
+    _jx_cols(c, "jiuxu_demands", {"assignee": "TEXT"})  # INBOX_PATCH_V1
+    _jx_cols(c, "jiuxu_tasks", {"created_by": "TEXT", "assignee_id": "TEXT"})
+
+# INBOX_PATCH_V1 后台收件箱
+def _jx_cols(c, table, cols):
+    have = {r[1] for r in c.execute(f"PRAGMA table_info({table})")}
+    for name, decl in cols.items():
+        if name not in have:
+            c.execute(f"ALTER TABLE {table} ADD COLUMN {name} {decl}")
+def inbox_counts(c):
+    ensure_jiuxu(c)
+    def one(sql, a=()):
+        try: return c.execute(sql, a).fetchone()[0]
+        except Exception: return 0
+    today = today8()
+    d = {
+      "demands_pending": one("SELECT COUNT(*) FROM jiuxu_demands WHERE status='待核实'"),
+      "demands_total": one("SELECT COUNT(*) FROM jiuxu_demands"),
+      "tasks_open": one("SELECT COUNT(*) FROM jiuxu_tasks WHERE status IN ('进行中','退改中')"),
+      "tasks_total": one("SELECT COUNT(*) FROM jiuxu_tasks"),
+      "cards_total": one("SELECT COUNT(*) FROM jiuxu_action_cards"),
+      "cards_today": one("SELECT COUNT(*) FROM jiuxu_action_cards WHERE date(created_at,'unixepoch','+8 hours')=?", (today,)),
+      "wall_total": one("SELECT COUNT(*) FROM wall_notes WHERE deleted_at IS NULL"),
+      "wall_today": one("SELECT COUNT(*) FROM wall_notes WHERE deleted_at IS NULL AND date(created_at,'unixepoch','+8 hours')=?", (today,)),
+    }
+    d["pending_total"] = d["demands_pending"] + d["tasks_open"] + d["cards_today"] + d["wall_today"]
+    return d
+def _jx_make_task(c, demand):
+    """需求立单时生成任务单(已存在则复用), 返回 task id。"""
+    old = c.execute("SELECT id FROM jiuxu_tasks WHERE demand_id=?", (demand["id"],)).fetchone()
+    if old: return old[0]
+    t = now()
+    receipts = json.dumps([{"at": today8(), "text": "观象：需求核实通过，有效需求三标准齐全"}], ensure_ascii=False)
+    cur = c.execute("""INSERT INTO jiuxu_tasks(code,demand_id,title,requester,created_by,ring_index,status,acceptance,receipts,created_at,updated_at)
+      VALUES(?,?,?,?,?,1,'进行中',?,?,?,?)""",
+      ("TK-" + (demand["code"] or "")[3:], demand["id"], demand["title"],
+       demand["contact_name"] or "访客", demand["created_by"], demand["verifiable"], receipts, t, t))
+    return cur.lastrowid
+
 def jiuxu_calendar():
     # 应用节奏: 每月一位值班角色 + 一件运营实事(思想来自时历轮值, 页面只呈现运营安排)
     d=datetime.now(TZ8); m=d.month
@@ -3231,6 +3270,122 @@ class Handler(BaseHTTPRequestHandler):
             self.ok({"user":admin_actor_public(c,actor_row(c,target["id"]))}); return True
         def one(sql, args=()):
             return c.execute(sql, args).fetchone()[0]
+        # INBOX_PATCH_V1 收件箱: 需求线索 / 行动卡 / 留言 / 任务单(管理员全量)
+        if len(seg) >= 3 and seg[:2] == ["admin", "inbox"]:
+            ensure_jiuxu(c)
+            sub = seg[2]
+            if sub == "summary" and method == "GET":
+                self.ok(inbox_counts(c)); return True
+            if sub == "demands" and method == "GET":
+                where, args = ["1=1"], []
+                if q.get("status"): where.append("d.status=?"); args.append(q["status"])
+                text = (q.get("q") or "").strip()
+                if text:
+                    where.append("(d.title LIKE ? ESCAPE '\\' OR d.code LIKE ? ESCAPE '\\' OR d.contact_name LIKE ? ESCAPE '\\' OR d.confirmer LIKE ? ESCAPE '\\')")
+                    args += [_like(text)] * 4
+                limit, offset = _admin_page(q)
+                total = one(f"SELECT COUNT(*) FROM jiuxu_demands d WHERE {' AND '.join(where)}", args)
+                rows = c.execute(f"""SELECT d.*,a.display_name AS creator_name FROM jiuxu_demands d
+                  LEFT JOIN actors a ON a.id=d.created_by WHERE {' AND '.join(where)}
+                  ORDER BY d.id DESC LIMIT ? OFFSET ?""", args + [limit, offset]).fetchall()
+                items = []
+                for r in rows:
+                    x = dict(r); x.pop("client_token", None)
+                    tk = c.execute("SELECT id,code,status,ring_index FROM jiuxu_tasks WHERE demand_id=?", (x["id"],)).fetchone()
+                    x["task"] = dict(tk) if tk else None
+                    items.append(x)
+                self.ok({"items": items, "total": total, "limit": limit, "offset": offset}); return True
+            if sub == "demands" and len(seg) == 4 and seg[3].isdigit() and method in ("PATCH", "POST"):
+                row = c.execute("SELECT * FROM jiuxu_demands WHERE id=?", (int(seg[3]),)).fetchone()
+                if not row: err(404, "NOT_FOUND", "需求线索不存在")
+                data = self.body_json(); status = data.get("status") or row["status"]
+                flow = {"待核实": ["待核实", "已立单", "已关闭"],
+                        "已立单": ["已立单", "已指派", "已关闭"],
+                        "已指派": ["已指派", "已立单", "已关闭"],
+                        "已关闭": ["已关闭", "待核实"]}
+                if status not in flow.get(row["status"], [status]):
+                    err(400, "BAD_TRANSITION", f"状态不能从「{row['status']}」直接到「{status}」")
+                assignee = str(data.get("assignee") or row["assignee"] or "").strip()
+                if status == "已指派" and not assignee:
+                    err(400, "ASSIGNEE_REQUIRED", "指派时请填承接人")
+                c.execute("UPDATE jiuxu_demands SET status=?,assignee=?,updated_at=? WHERE id=?",
+                          (status, assignee or None, now(), int(seg[3])))
+                row = c.execute("SELECT * FROM jiuxu_demands WHERE id=?", (int(seg[3]),)).fetchone()
+                task_id = None
+                if status in ("已立单", "已指派"):
+                    task_id = _jx_make_task(c, row)
+                    if status == "已指派":
+                        aid = data.get("assignee_id") or (assignee if actor_row(c, assignee) else None)
+                        c.execute("UPDATE jiuxu_tasks SET assignee=?,assignee_id=?,updated_at=? WHERE id=?",
+                                  (assignee, aid, now(), task_id))
+                x = dict(row); x.pop("client_token", None); x["task_id"] = task_id
+                self.ok({"demand": x}); return True
+            if sub == "demands" and len(seg) == 4 and seg[3].isdigit() and method == "DELETE":
+                self.body_json()
+                c.execute("UPDATE jiuxu_tasks SET demand_id=NULL WHERE demand_id=?", (int(seg[3]),))
+                cur = c.execute("DELETE FROM jiuxu_demands WHERE id=?", (int(seg[3]),))
+                if cur.rowcount == 0: err(404, "NOT_FOUND", "需求线索不存在")
+                self.ok({"deleted": int(seg[3])}); return True
+            if sub == "action-cards" and method == "GET":
+                where, args = ["1=1"], []
+                text = (q.get("q") or "").strip()
+                if text:
+                    where.append("(encounter LIKE ? ESCAPE '\\' OR found LIKE ? ESCAPE '\\' OR want LIKE ? ESCAPE '\\' OR change_note LIKE ? ESCAPE '\\')")
+                    args += [_like(text)] * 4
+                limit, offset = _admin_page(q)
+                total = one(f"SELECT COUNT(*) FROM jiuxu_action_cards WHERE {' AND '.join(where)}", args)
+                rows = c.execute(f"""SELECT k.*,a.display_name AS creator_name FROM jiuxu_action_cards k
+                  LEFT JOIN actors a ON a.id=k.created_by WHERE {' AND '.join(where)}
+                  ORDER BY k.id DESC LIMIT ? OFFSET ?""", args + [limit, offset]).fetchall()
+                self.ok({"items": [dict(r) for r in rows], "total": total, "limit": limit, "offset": offset}); return True
+            if sub == "action-cards" and len(seg) == 4 and seg[3].isdigit() and method == "DELETE":
+                self.body_json()
+                cur = c.execute("DELETE FROM jiuxu_action_cards WHERE id=?", (int(seg[3]),))
+                if cur.rowcount == 0: err(404, "NOT_FOUND", "行动卡不存在")
+                self.ok({"deleted": int(seg[3])}); return True
+            if sub == "wall" and method == "GET":
+                where, args = ["1=1"], []
+                if q.get("include_deleted") not in ("1", "true", "yes"):
+                    where.append("deleted_at IS NULL")
+                text = (q.get("q") or "").strip()
+                if text:
+                    where.append("(title LIKE ? ESCAPE '\\' OR body LIKE ? ESCAPE '\\' OR display_name LIKE ? ESCAPE '\\' OR author_id LIKE ? ESCAPE '\\')")
+                    args += [_like(text)] * 4
+                limit, offset = _admin_page(q)
+                total = one(f"SELECT COUNT(*) FROM wall_notes WHERE {' AND '.join(where)}", args)
+                rows = c.execute(f"""SELECT id,author_id,display_name,emoji,title,body,tag,stamps_count,created_at,deleted_at
+                  FROM wall_notes WHERE {' AND '.join(where)} ORDER BY created_at DESC LIMIT ? OFFSET ?""",
+                  args + [limit, offset]).fetchall()
+                self.ok({"items": [dict(r) for r in rows], "total": total, "limit": limit, "offset": offset}); return True
+            if sub == "wall" and len(seg) == 4 and method == "DELETE":
+                self.body_json()
+                cur = c.execute("UPDATE wall_notes SET deleted_at=? WHERE id=? AND deleted_at IS NULL", (now(), seg[3]))
+                if cur.rowcount == 0: err(404, "NOT_FOUND", "留言不存在或已删除")
+                self.ok({"deleted": seg[3]}); return True
+            if sub == "wall" and len(seg) == 5 and seg[4] == "restore" and method == "POST":
+                self.body_json()
+                cur = c.execute("UPDATE wall_notes SET deleted_at=NULL WHERE id=?", (seg[3],))
+                if cur.rowcount == 0: err(404, "NOT_FOUND", "留言不存在")
+                self.ok({"restored": seg[3]}); return True
+            if sub == "tasks" and method == "GET":
+                where, args = ["1=1"], []
+                if q.get("status"): where.append("status=?"); args.append(q["status"])
+                text = (q.get("q") or "").strip()
+                if text:
+                    where.append("(title LIKE ? ESCAPE '\\' OR code LIKE ? ESCAPE '\\' OR requester LIKE ? ESCAPE '\\' OR assignee LIKE ? ESCAPE '\\')")
+                    args += [_like(text)] * 4
+                limit, offset = _admin_page(q)
+                total = one(f"SELECT COUNT(*) FROM jiuxu_tasks WHERE {' AND '.join(where)}", args)
+                rows = c.execute(f"SELECT * FROM jiuxu_tasks WHERE {' AND '.join(where)} ORDER BY id DESC LIMIT ? OFFSET ?",
+                                 args + [limit, offset]).fetchall()
+                items = []
+                for r in rows:
+                    x = dict(r); x["receipts"] = json.loads(x["receipts"] or "[]")
+                    x["ring"] = JIUXU_RINGS[min(x["ring_index"], 8)]
+                    items.append(x)
+                self.ok({"items": items, "total": total, "limit": limit, "offset": offset, "rings": JIUXU_RINGS}); return True
+            err(404, "NOT_FOUND", "Endpoint not found")
+
         if seg == ["admin","stats"] and method == "GET":
             today = today8()
             stats = {
@@ -3258,6 +3413,7 @@ class Handler(BaseHTTPRequestHandler):
               "media":{"count":one("SELECT COUNT(*) FROM media"),
                        "bytes":one("SELECT COALESCE(SUM(bytes),0) FROM media")},
               "generated_at":now(),
+              "inbox":inbox_counts(c),  # INBOX_PATCH_V1 待处理计数
             }
             stats.update({"humans":stats["actors"]["humans"],
                           "agents":stats["actors"]["agents"],
@@ -3528,7 +3684,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.ok(jiuxu_overview())
         if seg == ["jiuxu","demands"]:
             if method == "GET":
-                rows=[dict(r) for r in c.execute("SELECT id,code,title,q2,status,contact_name,created_at FROM jiuxu_demands ORDER BY id DESC LIMIT 50")]
+                rows=[dict(r) for r in c.execute("SELECT id,code,title,status,created_at FROM jiuxu_demands ORDER BY id DESC LIMIT 50")]  # INBOX_PATCH_V1 公开脱敏
                 return self.ok({"items":rows})
             if method == "POST":
                 b=self.body_json(); title=str(b.get("title") or "").strip()
@@ -3549,18 +3705,24 @@ class Handler(BaseHTTPRequestHandler):
                   1 if b.get("real_happened") else 0,b.get("contact_name"),viewer["id"] if viewer else "guest",status,token,t,t))
                 if status=="已立单":
                     receipts=json.dumps([{"at":today8(),"text":"观象：需求核实通过，有效需求三标准齐全"}],ensure_ascii=False)
-                    c.execute("""INSERT INTO jiuxu_tasks(code,demand_id,title,requester,ring_index,status,acceptance,receipts,created_at,updated_at)
-                      VALUES(?,?,?,?,1,'进行中',?,?,?,?)""",("TK-"+code[3:],cur.lastrowid,title,b.get("contact_name") or "访客",b.get("verifiable"),receipts,t,t))
+                    c.execute("""INSERT INTO jiuxu_tasks(code,demand_id,title,requester,created_by,ring_index,status,acceptance,receipts,created_at,updated_at)
+                      VALUES(?,?,?,?,?,1,'进行中',?,?,?,?)""",("TK-"+code[3:],cur.lastrowid,title,b.get("contact_name") or "访客",viewer["id"] if viewer else "guest",b.get("verifiable"),receipts,t,t))  # INBOX_PATCH_V1
                 return self.ok({"code":code,"status":status,"missing":missing})
         if seg == ["jiuxu","tasks"] and method == "GET":
-            items=[]
-            for r in c.execute("SELECT * FROM jiuxu_tasks ORDER BY id DESC LIMIT 50"):
+            items=[]  # INBOX_PATCH_V1 公开列表脱敏: 不露联系人/承接人/验收条件/材料范围
+            for r in c.execute("SELECT id,code,title,ring_index,status,version,authorized,receipts,created_at,updated_at FROM jiuxu_tasks ORDER BY id DESC LIMIT 50"):
                 d=dict(r); d["receipts"]=json.loads(d["receipts"] or "[]"); items.append(d)
             return self.ok({"items":items,"rings":JIUXU_RINGS})
         if len(seg)==4 and seg[:2]==["jiuxu","tasks"] and seg[2].isdigit() and seg[3]=="advance" and method=="POST":
             b=self.body_json(); action=b.get("action")
             row=c.execute("SELECT * FROM jiuxu_tasks WHERE id=?",(int(seg[2]),)).fetchone()
             if not row: err(404,"NOT_FOUND","任务单不存在")
+            # INBOX_PATCH_V1 推进/验收/撤权: 须登录, 且为当事人(发起人/承接人)或管理员
+            viewer=self.require_human(c)
+            _dem=c.execute("SELECT created_by FROM jiuxu_demands WHERE id=?",(row["demand_id"],)).fetchone() if row["demand_id"] else None
+            _parties={row["created_by"],row["assignee_id"],(_dem[0] if _dem else None)}
+            if viewer["role"] not in ("master","deputy","moderator") and viewer["id"] not in _parties:
+                err(403,"FORBIDDEN","只有任务单当事人或管理员可推进/验收/撤权")
             if not row["authorized"] and action!="revoke": err(403,"REVOKED","已撤权停办，不能继续推进")
             ring=row["ring_index"]; status=row["status"]; version=row["version"]; authorized=row["authorized"]
             receipts=json.loads(row["receipts"] or "[]")

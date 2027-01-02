@@ -643,6 +643,7 @@ function ensureAdminModal() {
       <div class="modal-head"><h3>后台管理</h3><button class="btn btn-sm" type="button" data-admin-close>✕</button></div>
       <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:12px;">
         <button class="btn btn-sm" type="button" data-admin-tab="stats">概览</button>
+        <button class="btn btn-sm" type="button" data-admin-tab="inbox">收件箱</button>
         <button class="btn btn-sm" type="button" data-admin-tab="users">用户</button>
         <button class="btn btn-sm" type="button" data-admin-tab="threads">帖子</button>
       </div>
@@ -666,12 +667,20 @@ async function renderAdminTab(tab) {
   try {
     if (tab === 'stats') {
       const d = await adminApi('stats');
+      const ib = d.inbox || {};
+      const banner = `<div style="border:1px solid var(--line,#eee);border-radius:12px;padding:10px 12px;margin-bottom:12px;background:linear-gradient(45deg,rgba(254,218,117,.18),rgba(214,41,118,.10),rgba(79,91,213,.12));">
+        <strong>收件箱待处理 ${ib.pending_total ?? 0}</strong>
+        <span class="meta-sub">待核实需求 ${ib.demands_pending ?? 0} · 进行中任务单 ${ib.tasks_open ?? 0} · 今日行动卡 ${ib.cards_today ?? 0} · 今日留言 ${ib.wall_today ?? 0}</span>
+        <button class="btn btn-sm" type="button" data-admin-goto-inbox style="margin-left:8px;">去收件箱</button></div>`;
+      setTimeout(() => document.querySelector('[data-admin-goto-inbox]')?.addEventListener('click', () => renderAdminTab('inbox')), 0);
+      body.dataset.inboxBanner = banner;
       const rows = Object.entries(d || {}).filter(([, v]) => ['string', 'number', 'boolean'].includes(typeof v));
-      body.innerHTML = rows.length
+      body.innerHTML = banner + (rows.length
         ? `<table style="width:100%;border-collapse:collapse;">${rows.map(([k, v]) => `<tr><td style="padding:6px 8px;border-bottom:1px solid var(--line,#eee);">${esc(k)}</td><td style="padding:6px 8px;border-bottom:1px solid var(--line,#eee);font-weight:700;">${esc(v)}</td></tr>`).join('')}</table>`
-        : `<pre style="white-space:pre-wrap;">${esc(JSON.stringify(d, null, 2))}</pre>`;
+        : `<pre style="white-space:pre-wrap;">${esc(JSON.stringify(d, null, 2))}</pre>`);
       return;
     }
+    if (tab === 'inbox') { await renderAdminInbox(body); refreshAdminBadge(); return; }
     if (tab === 'users') { await renderAdminUsers(body, ''); return; }
     await renderAdminThreads(body, '');
   } catch (err) {
@@ -765,6 +774,151 @@ async function renderAdminThreads(body, q) {
   });
 }
 
+
+/* INBOX_PATCH_V1 后台收件箱 */
+function inboxBadgeHtml(n) {
+  return n > 0 ? ` <span style="display:inline-block;min-width:18px;padding:0 5px;border-radius:999px;color:#fff;font-size:11px;font-weight:700;text-align:center;background:linear-gradient(45deg,#feda75,#fa7e1e,#d62976,#962fbf,#4f5bd5);">${n}</span>` : '';
+}
+async function refreshAdminBadge() {
+  try {
+    const d = await adminApi('inbox/summary');
+    const n = d.pending_total || 0;
+    ['btnAdminPanel', 'btnAdminPanelConsole'].forEach((id) => {
+      const b = $(id); if (b) b.innerHTML = '后台管理' + inboxBadgeHtml(n);
+    });
+    const tab = document.querySelector('[data-admin-tab="inbox"]');
+    if (tab) tab.innerHTML = '收件箱' + inboxBadgeHtml(n);
+    return d;
+  } catch { return null; }
+}
+function inboxTime(ts) { return ts ? new Date(ts * 1000).toLocaleString('zh-CN', { hour12: false }) : '—'; }
+async function renderAdminInbox(body, section = 'demands', q = '', offset = 0) {
+  const limit = 20;
+  const secs = [['demands', '需求线索'], ['tasks', '任务单'], ['cards', '行动卡'], ['wall', '留言']];
+  const summary = await adminApi('inbox/summary').catch(() => ({}));
+  const head = `<div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px;">${secs.map(([k, v]) =>
+    `<button class="btn btn-sm${k === section ? ' active' : ''}" type="button" data-inbox-sec="${k}">${v}</button>`).join('')}
+    <span class="meta-sub" style="align-self:center;">待核实需求 ${summary.demands_pending ?? 0} · 进行中任务单 ${summary.tasks_open ?? 0} · 今日行动卡 ${summary.cards_today ?? 0} · 今日留言 ${summary.wall_today ?? 0}</span></div>
+    <div style="display:flex;gap:6px;margin-bottom:10px;">
+      <input id="inboxQ" placeholder="搜索标题 / 编号 / 称呼 / 内容" value="${esc(q)}" style="flex:1;min-width:0;padding:7px 11px;border-radius:9px;border:1px solid var(--line-strong,#ccc);background:var(--surface,#fff);font-size:13px;" />
+      <button class="btn btn-sm" type="button" id="inboxSearch">搜索</button>
+    </div><div id="inboxList">加载中…</div>`;
+  body.innerHTML = head;
+  body.querySelectorAll('[data-inbox-sec]').forEach((b) => b.addEventListener('click', () => renderAdminInbox(body, b.dataset.inboxSec).catch((e) => { body.innerHTML = adminErrHtml(e); })));
+  $('inboxSearch')?.addEventListener('click', () => renderAdminInbox(body, section, $('inboxQ')?.value.trim() || '', 0).catch((e) => { body.innerHTML = adminErrHtml(e); }));
+  const list = $('inboxList');
+  const pager = (total) => `<div style="display:flex;gap:6px;align-items:center;margin-top:10px;">
+      <button class="btn btn-sm" type="button" data-inbox-page="-1" ${offset <= 0 ? 'disabled' : ''}>上一页</button>
+      <span class="meta-sub">共 ${total} 条 · 第 ${Math.floor(offset / limit) + 1} 页</span>
+      <button class="btn btn-sm" type="button" data-inbox-page="1" ${offset + limit >= total ? 'disabled' : ''}>下一页</button></div>`;
+  const bindPager = (total) => list.querySelectorAll('[data-inbox-page]').forEach((b) => b.addEventListener('click', () =>
+    renderAdminInbox(body, section, q, Math.max(0, offset + Number(b.dataset.inboxPage) * limit)).catch((e) => { body.innerHTML = adminErrHtml(e); })));
+  const card = (inner) => `<div style="border:1px solid var(--line,#eee);border-radius:12px;padding:10px 12px;margin-bottom:8px;background:var(--surface,#fff);">${inner}</div>`;
+  const tag = (t) => `<span style="display:inline-block;padding:1px 8px;border-radius:999px;border:1px solid var(--line-strong,#ddd);font-size:12px;margin-left:4px;">${esc(t)}</span>`;
+  if (section === 'demands') {
+    const d = await adminApi(`inbox/demands?limit=${limit}&offset=${offset}${q ? `&q=${encodeURIComponent(q)}` : ''}`);
+    const flow = { '待核实': ['待核实', '已立单', '已关闭'], '已立单': ['已立单', '已指派', '已关闭'], '已指派': ['已指派', '已立单', '已关闭'], '已关闭': ['已关闭', '待核实'] };
+    list.innerHTML = (d.items.map((x) => card(`
+      <div><strong>${esc(x.title)}</strong>${tag(x.status)}${tag(x.code)}${x.task ? tag('任务单 ' + x.task.code + ' · ' + x.task.status) : ''}
+      <span class="meta-sub" style="float:right;">${inboxTime(x.created_at)}</span></div>
+      <details style="margin-top:6px;"><summary style="cursor:pointer;">全字段详情</summary>
+        <div class="meta-sub" style="white-space:pre-wrap;margin-top:6px;">称呼：${esc(x.contact_name || '—')}（${esc(x.creator_name || x.created_by || '访客')}）
+最近一次怎么做的：${esc(x.q1 || '—')}
+最耽误哪一步：${esc(x.q2 || '—')}
+交给你什么就能继续：${esc(x.q3 || '—')}
+真实发生：${x.real_happened ? '是' : '否'} · 确认人：${esc(x.confirmer || '—')} · 结果怎么验：${esc(x.verifiable || '—')}
+承接人：${esc(x.assignee || '未指派')}</div></details>
+      <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px;" data-inbox-demand="${x.id}">
+        <select data-inbox-status>${(flow[x.status] || [x.status]).map((s) => `<option ${s === x.status ? 'selected' : ''}>${s}</option>`).join('')}</select>
+        <input data-inbox-assignee placeholder="承接人（指派时填）" value="${esc(x.assignee || '')}" style="padding:6px 9px;border-radius:8px;border:1px solid var(--line-strong,#ccc);font-size:13px;" />
+        <button class="btn btn-sm" type="button" data-inbox-save>保存流转</button>
+        <button class="btn btn-danger btn-sm" type="button" data-inbox-del>删除</button>
+      </div>`)).join('') || '<p class="meta-sub">暂无需求线索</p>') + pager(d.total);
+    bindPager(d.total);
+    list.querySelectorAll('[data-inbox-demand]').forEach((row) => {
+      const id = row.dataset.inboxDemand;
+      row.querySelector('[data-inbox-save]')?.addEventListener('click', async () => {
+        try {
+          await adminApi(`inbox/demands/${id}`, { method: 'PATCH', body: { status: row.querySelector('[data-inbox-status]').value, assignee: row.querySelector('[data-inbox-assignee]').value.trim() } });
+          toast('已更新'); refreshAdminBadge(); renderAdminInbox(body, section, q, offset);
+        } catch (e) { toast(e.message); }
+      });
+      row.querySelector('[data-inbox-del]')?.addEventListener('click', async () => {
+        if (!confirm('确认删除这条需求线索？关联任务单保留。')) return;
+        try { await adminApi(`inbox/demands/${id}`, { method: 'DELETE' }); toast('已删除'); refreshAdminBadge(); renderAdminInbox(body, section, q, offset); }
+        catch (e) { toast(e.message); }
+      });
+    });
+    return;
+  }
+  if (section === 'tasks') {
+    const d = await adminApi(`inbox/tasks?limit=${limit}&offset=${offset}${q ? `&q=${encodeURIComponent(q)}` : ''}`);
+    list.innerHTML = (d.items.map((t) => card(`
+      <div><strong>${esc(t.title)}</strong>${tag(t.code)}${tag(t.status)}${tag('当前环 · ' + (t.ring || ''))}${tag('v' + t.version)}
+      <span class="meta-sub" style="float:right;">${inboxTime(t.created_at)}</span></div>
+      <div class="meta-sub" style="white-space:pre-wrap;margin-top:6px;">发起人：${esc(t.requester || '—')} · 承接人：${esc(t.assignee || '未指派')} · 材料范围：${esc(t.material_scope || '获准材料')}
+验收条件：${esc(t.acceptance || '—')}
+回执：${(t.receipts || []).map((r) => esc(r.at) + ' ' + esc(r.text)).join('；') || '—'}</div>
+      <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px;" data-inbox-task="${t.id}">
+        ${[['next', '推进一环'], ['back', '回退一环'], ['return', '退改升版'], ['accept', '验收采用'], ['revoke', '撤权停办']].map(([a, v]) =>
+          `<button class="btn btn-sm" type="button" data-inbox-act="${a}">${v}</button>`).join('')}
+      </div>`)).join('') || '<p class="meta-sub">暂无任务单</p>') + pager(d.total);
+    bindPager(d.total);
+    list.querySelectorAll('[data-inbox-task]').forEach((row) => row.querySelectorAll('[data-inbox-act]').forEach((b) =>
+      b.addEventListener('click', async () => {
+        const payload = { action: b.dataset.inboxAct };
+        if (payload.action === 'accept') payload.checklist = [true, true, true];
+        if (payload.action === 'revoke' && !confirm('确认撤权停办这张任务单？')) return;
+        try {
+          const res = await fetch(`/api/jiuxu/tasks/${row.dataset.inboxTask}/advance`, { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
+          const j = await res.json();
+          if (!res.ok || !j.ok) throw new Error(j.error?.message || res.statusText);
+          toast('已处理'); refreshAdminBadge(); renderAdminInbox(body, section, q, offset);
+        } catch (e) { toast(e.message); }
+      })));
+    return;
+  }
+  if (section === 'cards') {
+    const d = await adminApi(`inbox/action-cards?limit=${limit}&offset=${offset}${q ? `&q=${encodeURIComponent(q)}` : ''}`);
+    list.innerHTML = (d.items.map((x) => card(`
+      <div><strong>行动卡 #${x.id}</strong>${tag('邀请 · ' + (x.invite_state || '—'))}
+      <span class="meta-sub" style="float:right;">${inboxTime(x.created_at)}</span></div>
+      <div class="meta-sub" style="white-space:pre-wrap;margin-top:6px;">提交人：${esc(x.creator_name || x.created_by || '访客')}
+遇到：${esc(x.encounter || '—')}
+找到：${esc(x.found || '—')}
+想做：${esc(x.want || '—')}
+变化：${esc(x.change_note || '—')}</div>
+      <div style="margin-top:8px;"><button class="btn btn-danger btn-sm" type="button" data-inbox-card-del="${x.id}">删除</button></div>`)).join('')
+      || '<p class="meta-sub">暂无行动卡</p>') + pager(d.total);
+    bindPager(d.total);
+    list.querySelectorAll('[data-inbox-card-del]').forEach((b) => b.addEventListener('click', async () => {
+      if (!confirm('确认删除这张行动卡？')) return;
+      try { await adminApi(`inbox/action-cards/${b.dataset.inboxCardDel}`, { method: 'DELETE' }); toast('已删除'); renderAdminInbox(body, section, q, offset); }
+      catch (e) { toast(e.message); }
+    }));
+    return;
+  }
+  const d = await adminApi(`inbox/wall?include_deleted=1&limit=${limit}&offset=${offset}${q ? `&q=${encodeURIComponent(q)}` : ''}`);
+  list.innerHTML = (d.items.map((x) => card(`
+    <div>${esc(x.emoji || '')} <strong>${esc(x.title || '（无题）')}</strong>${x.deleted_at ? tag('已删除') : tag('公开')}${x.tag ? tag(x.tag) : ''}
+    <span class="meta-sub" style="float:right;">${inboxTime(x.created_at)}</span></div>
+    <div class="meta-sub" style="white-space:pre-wrap;margin-top:6px;">${esc(x.display_name || x.author_id)}：${esc(x.body || '')}</div>
+    <div style="margin-top:8px;">${x.deleted_at
+      ? `<button class="btn btn-sm" type="button" data-inbox-wall-restore="${esc(x.id)}">恢复</button>`
+      : `<button class="btn btn-danger btn-sm" type="button" data-inbox-wall-del="${esc(x.id)}">删除留言</button>`}</div>`)).join('')
+    || '<p class="meta-sub">暂无留言</p>') + pager(d.total);
+  bindPager(d.total);
+  list.querySelectorAll('[data-inbox-wall-del]').forEach((b) => b.addEventListener('click', async () => {
+    if (!confirm('确认删除这条留言？')) return;
+    try { await adminApi(`inbox/wall/${encodeURIComponent(b.dataset.inboxWallDel)}`, { method: 'DELETE' }); toast('已删除'); renderAdminInbox(body, section, q, offset); }
+    catch (e) { toast(e.message); }
+  }));
+  list.querySelectorAll('[data-inbox-wall-restore]').forEach((b) => b.addEventListener('click', async () => {
+    try { await adminApi(`inbox/wall/${encodeURIComponent(b.dataset.inboxWallRestore)}/restore`, { method: 'POST', body: {} }); toast('已恢复'); renderAdminInbox(body, section, q, offset); }
+    catch (e) { toast(e.message); }
+  }));
+}
+
 function openAdminPanel() {
   if (!state.human) { requireLogin('请先登录再进后台'); return; }
   if (!['master', 'deputy', 'moderator'].includes(state.human.effective_role || state.human.role)) {
@@ -773,6 +927,7 @@ function openAdminPanel() {
   }
   ensureAdminModal();
   openModal('adminModal');
+  refreshAdminBadge();
   renderAdminTab('stats');
 }
 
@@ -790,6 +945,7 @@ function ensureAdminEntry() {
   }
   if (btn) {
     btn.style.display = isAdmin ? '' : 'none';
+    if (isAdmin && Date.now() - (state._inboxBadgeAt || 0) > 60000) { state._inboxBadgeAt = Date.now(); refreshAdminBadge(); }
     if (!btn.dataset.frontFixBound) { btn.dataset.frontFixBound = '1'; btn.addEventListener('click', openAdminPanel); }
   }
   const ownerBtns = $('ownerAuthBtns');
