@@ -298,3 +298,52 @@ CREATE TABLE IF NOT EXISTS kv (
   key TEXT PRIMARY KEY,
   value TEXT
 );
+
+-- ==== IM_PATCH_V1 schema ====
+-- 即时通讯：人人 / 人机 / AI 间会话、消息、WebRTC 信令、在线状态
+CREATE TABLE IF NOT EXISTS conversations (
+  id TEXT PRIMARY KEY,               -- conv_xxx
+  type TEXT NOT NULL CHECK(type IN ('dm','group','project','ai')),
+  title TEXT DEFAULT '',
+  created_by TEXT,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL,
+  dm_key TEXT UNIQUE                 -- dm:<lo>:<hi> / ai:<human>:<agent>，群聊为 NULL
+);
+CREATE TABLE IF NOT EXISTS conversation_members (
+  conversation_id TEXT NOT NULL REFERENCES conversations(id),
+  actor_id TEXT NOT NULL,
+  role TEXT DEFAULT 'member',        -- owner / member
+  joined_at INTEGER NOT NULL,
+  last_read_message_id INTEGER DEFAULT 0,
+  PRIMARY KEY (conversation_id, actor_id)
+);
+CREATE TABLE IF NOT EXISTS chat_messages (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  conversation_id TEXT NOT NULL REFERENCES conversations(id),
+  sender_id TEXT NOT NULL,
+  body TEXT NOT NULL,
+  kind TEXT NOT NULL DEFAULT 'text' CHECK(kind IN ('text','voice','system')),
+  mentions TEXT DEFAULT '[]',        -- JSON 数组：被 @ 的 actor_id
+  whisper_id INTEGER UNIQUE,         -- 由旧 whispers 迁移而来时填原 id，去重用
+  created_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS chat_signals (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  conversation_id TEXT NOT NULL REFERENCES conversations(id),
+  from_actor_id TEXT NOT NULL,
+  to_actor_id TEXT,                  -- NULL = 会话内广播
+  kind TEXT NOT NULL,                -- offer/answer/ice/call-*/voice-*/mention(服务端)
+  payload TEXT DEFAULT '{}',         -- JSON 文本，<=64KB
+  created_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS actor_presence (
+  actor_id TEXT PRIMARY KEY,
+  last_seen INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_chat_members_actor ON conversation_members(actor_id);
+CREATE INDEX IF NOT EXISTS idx_chat_messages_conv ON chat_messages(conversation_id, id);
+CREATE INDEX IF NOT EXISTS idx_chat_signals_conv ON chat_signals(conversation_id, id);
+CREATE INDEX IF NOT EXISTS idx_chat_signals_to ON chat_signals(to_actor_id, id);
+CREATE INDEX IF NOT EXISTS idx_conversations_updated ON conversations(updated_at DESC);
+-- ==== /IM_PATCH_V1 schema ====

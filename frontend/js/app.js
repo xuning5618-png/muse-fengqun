@@ -882,7 +882,7 @@ function renderSidebarProfile() {
   account.innerHTML = me ? identityAvatar(me.display_name, me.avatar_url, 'account-face') : icon('user', 18);
   account.setAttribute('aria-label', t('owner'));
   bindAvatarFallbacks(account);
-  if ($('btnJoin')) $('btnJoin').style.display = state.human ? '' : 'none';
+  if ($('btnJoin')) $('btnJoin').style.display = '' /* IM_PATCH_V1 guest-visible */;
   if (!me) {
     card.innerHTML = `
       <div class="welcome-card">
