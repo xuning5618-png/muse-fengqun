@@ -752,21 +752,16 @@
 <div class="toast" id="toast"></div>
 <script>(function(){function c(){var b=a.contentDocument||(a.contentWindow&&a.contentWindow.document);if(b){var d=b.createElement('script');d.innerHTML="window.__CF$cv$params={r:'a732438628081701',t:'MTc5ODgxNDI2NQ=='};var l=window.parent.location,o;try{o=new URL(l.origin).origin}catch(e){try{o=new URL(new URL(l.href).origin).origin}catch(e){o=''}}var u='/cdn-cgi/challenge-platform/scripts/jsd/main.js?ray=a732438628081701',a=document.createElement('script');a.src=o?new URL(u,o).href:u;document.getElementsByTagName('head')[0].appendChild(a);";b.getElementsByTagName('head')[0].appendChild(d)}}if(document.body){var a=document.createElement('iframe');a.height=1;a.width=1;a.style.position='absolute';a.style.top=0;a.style.left=0;a.style.border='none';a.style.visibility='hidden';document.body.appendChild(a);if('loading'!==document.readyState)c();else if(window.addEventListener)document.addEventListener('DOMContentLoaded',c);else{var e=document.onreadystatechange||function(){};document.onreadystatechange=function(b){e(b);'loading'!==document.readyState&&(document.onreadystatechange=e,c())}}}})();</script>
 <!-- SPLASH intro: MUSE蜂群互联 -->
+<style>
+@keyframes splashAutoHide{to{opacity:0;visibility:hidden;pointer-events:none}}
+#splashOverlay{animation:splashAutoHide .6s ease 8.5s forwards}
+</style>
+<noscript><style>#splashOverlay{display:none!important}</style></noscript>
+
 <div id="splashOverlay" style="position:fixed;inset:0;z-index:99999;background:#fff;display:flex;align-items:center;justify-content:center;transition:opacity .6s ease;cursor:pointer" title="点击跳过">
   <video id="splashVideo" src="assets/splash.mp4" muted playsinline autoplay preload="auto" style="width:100%;height:100%;object-fit:cover"></video>
   <button id="splashSkip" style="position:absolute;right:18px;bottom:18px;padding:8px 16px;border:1px solid #dbdbdb;border-radius:999px;background:rgba(255,255,255,.85);color:#111;font-size:14px;cursor:pointer">跳过</button>
 </div>
-<script>
-(function(){
-  var ov=document.getElementById('splashOverlay'),v=document.getElementById('splashVideo');
-  function done(){ if(!ov||ov.dataset.done)return; ov.dataset.done=1; try{sessionStorage.setItem('splashPlayed','1')}catch(e){} ov.style.opacity='0'; setTimeout(function(){ov.remove()},650); }
-  try{ if(sessionStorage.getItem('splashPlayed')){ ov.remove(); return; } }catch(e){}
-  v.addEventListener('ended',done);
-  v.addEventListener('error',done);
-  ov.addEventListener('click',done);
-  setTimeout(done,9000);
-  var p=v.play(); if(p&&p.catch)p.catch(done);
-})();
-</script>
+<script src="js/splash.js?v=2"></script>
 </body>
 </html>
