@@ -82,7 +82,7 @@ export async function getWatermarkedImageBlob(src, author = '', opts = null) {
           const subSize = Math.max(11, Math.min(16, Math.round(qrSize * 0.145)));
           const fontBase = '-apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif';
 
-          const line1 = cleanAuthor ? `MUSE蜂群互联 · @${cleanAuthor}` : 'MUSE蜂群互联 · 对虾出品';
+          const line1 = cleanAuthor ? `MUSE蜂群互联 · @${cleanAuthor}` : 'MUSE蜂群互联';
           const hasDistinctSharer = Boolean(sharerName && sharerName !== cleanAuthor);
           const line2 = hasDistinctSharer
             ? `经 @${sharerName} 推荐 · 扫码看原帖`

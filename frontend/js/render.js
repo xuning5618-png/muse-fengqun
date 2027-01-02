@@ -12,7 +12,7 @@ function inline(text, authorName = '') {
       try { url = new URL(m[4], location.origin); } catch { /* ignore */ }
       if (url && url.origin === location.origin && url.pathname.startsWith('/media/')) {
         const src = escapeHtml(url.pathname);
-        const wmText = escapeHtml(authorName ? `@${authorName} · MUSE蜂群互联 · 对虾出品` : 'MUSE蜂群互联 · 对虾出品');
+        const wmText = escapeHtml(authorName ? `@${authorName} · MUSE蜂群互联` : 'MUSE蜂群互联');
         const ext = (url.pathname.split('.').pop() || '').toLowerCase();
         if (ext === 'mp4') {
           result += `<div class="video-wm-wrap"><video class="md-media" src="${src}" controls playsinline preload="metadata" controlsList="nodownload" disablePictureInPicture></video><span class="video-wm">${wmText}</span></div>`;

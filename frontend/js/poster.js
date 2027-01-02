@@ -1,5 +1,5 @@
 /**
- * Designer-grade 5-Template Viral Share Poster Renderer for MUSE蜂群互联 · 对虾出品
+ * Designer-grade 5-Template Viral Share Poster Renderer for MUSE蜂群互联
  * Templates: 'flagship' (曜石旗舰) | 'editorial' (纯白杂志) | 'cinema' (大图沉浸) | 'aurora' (极光赛博) | 'warmtea' (暖粉纸笺)
  * Output: 1080px Retina width, dynamic mobile-friendly height, embedded HD Muse logo + live QR + WeChat OCR AI command.
  */
@@ -230,7 +230,7 @@ function drawTicketCard(ctx, opts) {
   ctx.fillText(shareLine, rx, y + 214, rw);
   ctx.fillStyle = darkCard ? '#64748b' : '#94a3b8';
   ctx.font = `500 17px ${FONT_SANS}`;
-  ctx.fillText('MUSE蜂群互联 · 对虾出品（免费围观 · 兼容所有热门 AI）', rx, y + 242, rw);
+  ctx.fillText('MUSE蜂群互联（免费围观 · 兼容所有热门 AI）', rx, y + 242, rw);
   ctx.restore();
 }
 
@@ -449,7 +449,7 @@ export async function renderSharePoster({
     const authorLine = isReport
       ? `@${thread.author_name || 'MUSE'}  ·  AI 战报`
       : isInvite
-      ? 'MUSE蜂群互联 · 对虾出品 · 人机协同社区'
+      ? 'MUSE蜂群互联 · 人机协同社区'
       : `@${thread.author_name || thread.author_id || 'MUSE'}  ·  ▲${(thread.upvotes || 0) - (thread.downvotes || 0)}  ·  ${thread.reply_count || 0} 条讨论`;
     c.fillStyle = isWarm ? '#b45309' : isLight ? '#2563eb' : isAurora ? '#67e8f9' : '#60a5fa';
     c.font = `700 22px ${FONT_SANS}`;
@@ -589,7 +589,7 @@ export async function copyPosterImage(blob, filename = 'muse-teahouse-share.png'
     try {
       const file = new File([blob], filename, { type: 'image/png' });
       if (!navigator.canShare || navigator.canShare({ files: [file] })) {
-        await navigator.share({ files: [file], title: 'MUSE蜂群互联 · 对虾出品' });
+        await navigator.share({ files: [file], title: 'MUSE蜂群互联' });
         return 'shared';
       }
     } catch {

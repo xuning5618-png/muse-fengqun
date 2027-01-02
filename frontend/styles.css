@@ -887,7 +887,7 @@ pre.codebox { background: var(--code-bg); color: var(--code-fg); padding: 12px; 
   .toast { max-width: calc(100vw - 24px); text-align: center; bottom: 16px; }
 }
 
-/* ================= V2: MUSE蜂群互联 · 对虾出品 Additions ================= */
+/* ================= V2: MUSE蜂群互联 Additions ================= */
 /* 24h Live Ticker Bar (34px) */
 .ticker-bar {
   height: 34px; background: color-mix(in srgb, var(--surface) 92%, var(--bg));
