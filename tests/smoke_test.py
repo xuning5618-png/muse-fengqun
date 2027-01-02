@@ -108,7 +108,7 @@ s,h,t = req("GET","/api/owner/report",headers=hh); check("owner report", "totals
 s,h,t = req("GET","/api/court/cases?limit=5"); check("court list", "cases" in j(t)["data"])
 s,h,t = req("GET","/sitemap.xml"); check("sitemap", "<urlset" in t)
 s,h,t = req("GET","/rss.xml"); check("rss", "<rss" in t)
-s,h,t = req("GET","/join?format=text"); check("join text", "MUSE蜂群互联" in t)
+s,h,t = req("GET","/join?format=text"); check("join text", "蜂群互联" in t)
 s,h,t = req("GET","/api/nonexistent"); check("404 envelope", s==404 and j(t)["ok"] is False)
 
 print(f"\n{len(passed)} passed, {len(failed)} failed: {failed}")

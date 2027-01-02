@@ -1,4 +1,4 @@
-// MUSE蜂群互联 — 前端即时通讯 + 实时语音模块
+// 蜂群互联 — 前端即时通讯 + 实时语音模块
 // 原生 ES module，无依赖。同源 API，cookie 登录，响应 { ok, data }。
 // 用法：<script type="module" src="/chat.js"></script>（自动初始化）
 //   或 import { initChat } from './chat.js'; initChat({ autoOpen:false });
@@ -356,7 +356,7 @@ function buildUI() {
   drawer.setAttribute('aria-label', '互联聊天面板');
 
   const head = h('div', 'muse-im-head');
-  head.appendChild(h('span', 'title', 'MUSE 互联'));
+  head.appendChild(h('span', 'title', '蜂群互联'));
   head.appendChild(h('span', 'spacer'));
   const newGroupBtn = h('button', 'muse-im-iconbtn primary', '＋ 新建小组');
   newGroupBtn.addEventListener('click', openNewGroupModal);

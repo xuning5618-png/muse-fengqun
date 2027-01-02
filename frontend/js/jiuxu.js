@@ -34,7 +34,7 @@ if($('dockHome'))$('dockHome').addEventListener('click',hide);
 function hero(){
  var plaza=$('plazaStage');if(!plaza||$('jxHero'))return;
  var d=document.createElement('section');d.id='jxHero';d.className='jx-hero';
- d.innerHTML='<h2><em>蜂道九序</em> × MUSE 互联</h2>'+
+ d.innerHTML='<h2><em>蜂道九序</em> × 蜂群互联</h2>'+
  '<p class="jx-sub">源头有需求痛点，平台把各方架构拉通，端头交付产品与服务。思想地基来自蜂道九序，这里只呈现能用的应用——你只做三件事。</p>'+
  '<div class="jx-steps">'+
  '<button class="jx-step" data-jx-go="demand" type="button"><b>① 提需求</b><span>说一笔真实需求，三问补齐，九序查漏</span></button>'+

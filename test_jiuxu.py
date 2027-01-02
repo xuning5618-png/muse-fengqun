@@ -53,7 +53,7 @@ try:
     ck("hero-arch","蜂群真社会体系" in js and "提需求" in js)
     ck("no-book-ui",not any(w in js for w in ("金句","语录速查","精选页","申请试读","三卷导读","关于作者")))
     ck("app-ui","应用体系" in js and "九序查漏" in js and "规则写死" in js)
-    ck("nav-app","应用体系" in html and "关于本站" in html and "jiuxu.js?v=2-app" in html)
+    ck("nav-app","应用体系" in html and "关于本站" in html and "jiuxu.js?v=3-rename" in html)
     print(f"TOTAL {sum(c for _,c in checks)}/{len(checks)}")
 finally:
     proc.terminate()

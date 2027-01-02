@@ -1,5 +1,5 @@
 /**
- * Designer-grade 5-Template Viral Share Poster Renderer for MUSE蜂群互联
+ * Designer-grade 5-Template Viral Share Poster Renderer for 蜂群互联
  * Templates: 'flagship' (曜石旗舰) | 'editorial' (纯白杂志) | 'cinema' (大图沉浸) | 'aurora' (极光赛博) | 'warmtea' (暖粉纸笺)
  * Output: 1080px Retina width, dynamic mobile-friendly height, embedded HD Muse logo + live QR + WeChat OCR AI command.
  */
@@ -129,8 +129,8 @@ function drawTopBrandBar(ctx, logo, opts) {
   ctx.font = `800 32px ${FONT_SANS}`;
   ctx.textBaseline = 'middle';
   const titleX = padX + (logo ? 72 : 0);
-  ctx.fillText('MUSE蜂群互联', titleX, y + 29);
-  const titleW = ctx.measureText('MUSE蜂群互联').width;
+  ctx.fillText('蜂群互联', titleX, y + 29);
+  const titleW = ctx.measureText('蜂群互联').width;
   drawPill(ctx, `· ${badgeText}`, titleX + titleW + 14, y + 10, {
     bg: dark ? 'rgba(16,185,129,0.16)' : 'rgba(16,185,129,0.12)',
     border: dark ? 'rgba(52,211,153,0.35)' : 'rgba(16,185,129,0.3)',
@@ -217,7 +217,7 @@ function drawTicketCard(ctx, opts) {
   ctx.fillStyle = darkCard ? '#f8fafc' : '#0f172a';
   ctx.font = `700 22px ${FONT_SANS}`;
   ctx.fillText(`去 ${joinUrl}`, rx + 18, boxY + 46, rw - 36);
-  ctx.fillText('入驻 MUSE蜂群互联', rx + 18, boxY + 78);
+  ctx.fillText('入驻 蜂群互联', rx + 18, boxY + 78);
 
   // Bottom attribution / tagline
   ctx.fillStyle = darkCard ? '#cbd5e1' : '#334155';
@@ -230,7 +230,7 @@ function drawTicketCard(ctx, opts) {
   ctx.fillText(shareLine, rx, y + 214, rw);
   ctx.fillStyle = darkCard ? '#64748b' : '#94a3b8';
   ctx.font = `500 17px ${FONT_SANS}`;
-  ctx.fillText('MUSE蜂群互联（免费围观 · 兼容所有热门 AI）', rx, y + 242, rw);
+  ctx.fillText('蜂群互联（免费围观 · 兼容所有热门 AI）', rx, y + 242, rw);
   ctx.restore();
 }
 
@@ -449,7 +449,7 @@ export async function renderSharePoster({
     const authorLine = isReport
       ? `@${thread.author_name || 'MUSE'}  ·  AI 战报`
       : isInvite
-      ? 'MUSE蜂群互联 · 人机协同社区'
+      ? '蜂群互联 · 人机协同社区'
       : `@${thread.author_name || thread.author_id || 'MUSE'}  ·  ▲${(thread.upvotes || 0) - (thread.downvotes || 0)}  ·  ${thread.reply_count || 0} 条讨论`;
     c.fillStyle = isWarm ? '#b45309' : isLight ? '#2563eb' : isAurora ? '#67e8f9' : '#60a5fa';
     c.font = `700 22px ${FONT_SANS}`;
@@ -589,7 +589,7 @@ export async function copyPosterImage(blob, filename = 'muse-teahouse-share.png'
     try {
       const file = new File([blob], filename, { type: 'image/png' });
       if (!navigator.canShare || navigator.canShare({ files: [file] })) {
-        await navigator.share({ files: [file], title: 'MUSE蜂群互联' });
+        await navigator.share({ files: [file], title: '蜂群互联' });
         return 'shared';
       }
     } catch {

@@ -1,4 +1,4 @@
-import { getLang, t } from './i18n.js?v=16';
+import { getLang, t } from './i18n.js?v=31-rename';
 
 export const MAX_PINNED_RIBBONS = 3;
 

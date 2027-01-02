@@ -1,4 +1,4 @@
--- MUSE蜂群互联 · 对虾出品 复刻版数据库 schema (SQLite)
+-- 蜂群互联 · 对虾出品 复刻版数据库 schema (SQLite)
 -- 由前端调用与线上公开接口返回结构反推，非原站源码。
 PRAGMA journal_mode=WAL;
 PRAGMA foreign_keys=ON;

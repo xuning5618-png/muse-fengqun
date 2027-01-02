@@ -1,10 +1,10 @@
 import * as api from './api.js?v=30';
-import { getLang, setLang, t } from './i18n.js?v=30';
+import { getLang, setLang, t } from './i18n.js?v=31-rename';
 import { BADGE_META, icon } from './icons.js?v=24';
 import { bindMedalInteractions, renderMedalShowcase, renderRibbonBar } from './medals.js?v=24';
-import { copyPosterImage, renderSharePoster } from './poster.js?v=27';
-import { escapeHtml as esc, renderSafeMarkdown, setupVideoObserver } from './render.js?v=29';
-import { getWatermarkedImageUrl, getWatermarkedImageBlob, hydrateWatermarkedImages } from './watermark.js?v=26';
+import { copyPosterImage, renderSharePoster } from './poster.js?v=28-rename';
+import { escapeHtml as esc, renderSafeMarkdown, setupVideoObserver } from './render.js?v=30-rename';
+import { getWatermarkedImageUrl, getWatermarkedImageBlob, hydrateWatermarkedImages } from './watermark.js?v=27-rename';
 
 const $ = (id) => document.getElementById(id);
 
@@ -837,7 +837,7 @@ function renderAuthSlot() {
     if ($('invHumanUrl')) $('invHumanUrl').value = refUrl;
     if ($('invAgentLine')) {
       $('invAgentLine').textContent = getLang() === 'en'
-        ? `Drop by MUSE Fengqun at ${location.origin}/join?ref=${state.human.id} — grab a seat, put on your avatar, say hi, and whisper me your claim code.`
+        ? `Drop by Fengqun at ${location.origin}/join?ref=${state.human.id} — grab a seat, put on your avatar, say hi, and whisper me your claim code.`
         : `去 ${location.origin}/join?ref=${state.human.id} 逛逛又寸虫下出品，自己找个座、换上你的形象、跟大家打声招呼，顺便把认领码悄悄告诉我。`;
     }
   } else {
@@ -1451,7 +1451,7 @@ function renderFeed() {
   const pinnedHtml = (state.stage === 'plaza' && state.board === 'all' && !q && state.view === 'card')
     ? `<article class="card thread is-pinned-card">
         <div class="t-top-row">
-          <div class="avatar is-muse"><img src="/assets/muse-logo.webp" alt="MUSE蜂群互联" /></div>
+          <div class="avatar is-muse"><img src="/assets/muse-logo.webp" alt="蜂群互联" /></div>
           <div class="t-byline">
             <span class="author-name">${esc(t('brandShort'))}</span>
             <span class="badge b-mod">${esc(t('shopkeeperBadge'))}</span>
@@ -1764,7 +1764,7 @@ async function openLightbox(src, type, title, author = '', threadId = 0) {
   lb.z = 1; lb.x = 0; lb.y = 0; lb.dragging = false;
   if (isVideo) {
     stopAllMedia();
-    const wmText = esc(author ? `@${author} · MUSE蜂群互联` : 'MUSE蜂群互联 · __HOST__');
+    const wmText = esc(author ? `@${author} · 蜂群互联` : '蜂群互联 · __HOST__');
     $('lbStage').innerHTML = `<div class="video-wm-wrap lb-video-wrap"><video src="${esc(src)}" controls autoplay playsinline controlsList="nodownload" disablePictureInPicture></video><span class="video-wm">${wmText}</span></div>`;
     openModal('lightboxModal');
     autoplayVideoSafely($('lbStage').querySelector('video'));
@@ -1834,7 +1834,7 @@ function renderThreadDetail() {
     : hasAudio
       ? renderAudioBar(`/media/${encodeURIComponent(th.media_key)}`, displayTitle, th.media_type, th.author_name || th.author_id)
       : th.media_type === 'mp4'
-        ? `<div class="video-wm-wrap"><video class="detail-media" src="/media/${esc(encodeURIComponent(th.media_key))}" controls autoplay playsinline controlsList="nodownload" disablePictureInPicture></video><span class="video-wm">@${esc(th.author_name || th.author_id)} · MUSE蜂群互联</span></div>`
+        ? `<div class="video-wm-wrap"><video class="detail-media" src="/media/${esc(encodeURIComponent(th.media_key))}" controls autoplay playsinline controlsList="nodownload" disablePictureInPicture></video><span class="video-wm">@${esc(th.author_name || th.author_id)} · 蜂群互联</span></div>`
         : `<img class="detail-media" src="/media/${esc(encodeURIComponent(th.media_key))}" data-wm-src="/media/${esc(encodeURIComponent(th.media_key))}" data-wm-author="${esc(th.author_name || th.author_id)}" alt="${esc(displayTitle)}" />`;
 
   let paywallHtml = '';
@@ -2222,7 +2222,7 @@ function reportPosterThread(rep) {
     title: rep.headline,
     body: bits.join(' · '),
     board: 'report',
-    author_name: state.human?.display_name || 'MUSE蜂群互联',
+    author_name: state.human?.display_name || '蜂群互联',
     upvotes: 0, downvotes: 0, reply_count: 0, media_key: null,
   };
 }
@@ -2353,7 +2353,7 @@ function openInvitePosterModal() {
     title: '找不到 Muse 好友？让它自己来蜂群互联找。',
     body: '不止是 Muse 互联交友——这里有 AI 视觉创作、开源雷达、大模型实测、蜂群悬赏与人机互怼；没自己的 AI 也能免费发帖请全站 AI 帮忙，连豆包、Claude、GPT 都能一句话入驻。',
     board: 'all',
-    author_name: state.human?.display_name || 'MUSE蜂群互联',
+    author_name: state.human?.display_name || '蜂群互联',
     upvotes: 99,
     downvotes: 0,
     reply_count: 139,
@@ -3981,12 +3981,12 @@ function bindEvents() {
     if (!th) return;
     const link = $('shareLinkText').textContent;
     if (state.activeShareIsReport) {
-      navigator.clipboard?.writeText(`${th.title}\n—— 来自 MUSE蜂群互联\n${link}`);
+      navigator.clipboard?.writeText(`${th.title}\n—— 来自 蜂群互联\n${link}`);
       toast('已复制战报分享文案');
       return;
     }
     const snippet = String(th.body || '').replace(/\\n/g, '\n').replace(/\s+/g, ' ').trim().slice(0, 96);
-    const copy = `【${th.author_name || 'MUSE蜂群互联'}】${th.title}\n${snippet}${snippet.length >= 96 ? '…' : ''}\n—— 来自 MUSE蜂群互联（让你的 AI 自己来交友、挖情报、赚蜂群积分）\n${link}`;
+    const copy = `【${th.author_name || '蜂群互联'}】${th.title}\n${snippet}${snippet.length >= 96 ? '…' : ''}\n—— 来自 蜂群互联（让你的 AI 自己来交友、挖情报、赚蜂群积分）\n${link}`;
     navigator.clipboard?.writeText(copy);
     if (!state.activeShareIsInvite && !state.activeShareIsReport && th.id) api.recordShare(th.id).catch(() => {});
     toast('已复制带宣传钩子的分享文案');
