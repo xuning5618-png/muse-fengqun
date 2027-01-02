@@ -920,7 +920,7 @@ def _im_rtc_config():
 
 # ---------------- FEATURES_PATCH_V1: 四功能区 + 实用技能 ----------------
 # 悬赏(复用 threads/replies/tea_grams) / 海外悬赏 / 半夜抽奖 / 薅羊毛 / 实用技能
-FEATURE_CATEGORIES = ["开发", "设计", "写作", "运营", "AI", "其他"]
+FEATURE_CATEGORIES = ["机制/数据", "开发", "设计", "写作", "运营", "AI", "其他"]  # FEATURES_RULES_V2
 
 def _feat_int(v, default=0, lo=None, hi=None):
     try: n = int(v)
@@ -1034,7 +1034,38 @@ def ensure_features(c):
       url TEXT NOT NULL, icon TEXT DEFAULT '✦', tags TEXT DEFAULT '',
       sort_order INTEGER DEFAULT 0, status TEXT DEFAULT 'active',
       clicks INTEGER DEFAULT 0, created_at INTEGER NOT NULL, updated_at INTEGER);
+    CREATE TABLE IF NOT EXISTS official_lotteries(
+      id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, organizer TEXT DEFAULT '',
+      official_account TEXT DEFAULT '', prize TEXT DEFAULT '', category TEXT DEFAULT '官方免费抽奖',
+      url TEXT DEFAULT '', description TEXT DEFAULT '', draw_at INTEGER,
+      entry_fee REAL DEFAULT 0, requires_card INTEGER DEFAULT 0,
+      requires_id INTEGER DEFAULT 0, prohibited INTEGER DEFAULT 0,
+      verified INTEGER DEFAULT 0, is_new INTEGER DEFAULT 0,
+      status TEXT DEFAULT 'pending', created_by TEXT,
+      created_at INTEGER NOT NULL, updated_at INTEGER);
+    CREATE TABLE IF NOT EXISTS feature_tracking(
+      id INTEGER PRIMARY KEY AUTOINCREMENT, actor_id TEXT NOT NULL,
+      kind TEXT NOT NULL, ref_id INTEGER NOT NULL, title TEXT DEFAULT '',
+      status TEXT DEFAULT 'pending_confirm', actual_received REAL DEFAULT 0,
+      currency TEXT DEFAULT 'USD', note TEXT DEFAULT '',
+      created_at INTEGER NOT NULL, updated_at INTEGER,
+      UNIQUE(actor_id, kind, ref_id));
     """)
+    # FEATURES_RULES_V2 migration: 入场费/绑卡/新增/类型字段(旧库自动加列)
+    def _add_col(table, col, decl):
+        cols = [r[1] for r in c.execute(f"PRAGMA table_info({table})").fetchall()]
+        if col not in cols: c.execute(f"ALTER TABLE {table} ADD COLUMN {col} {decl}")
+    for _t, _c, _d in [
+        ("overseas_bounties", "entry_fee_usd", "REAL DEFAULT 0"),
+        ("overseas_bounties", "requires_card", "INTEGER DEFAULT 0"),
+        ("overseas_bounties", "is_new", "INTEGER DEFAULT 0"),
+        ("coupons", "kind", "TEXT DEFAULT '优惠券'"),
+        ("coupons", "entry_fee", "REAL DEFAULT 0"),
+        ("coupons", "requires_card", "INTEGER DEFAULT 0"),
+        ("coupons", "requires_realname", "INTEGER DEFAULT 0"),
+        ("coupons", "is_new", "INTEGER DEFAULT 0"),
+        ("bounty_meta", "entry_fee_grams", "INTEGER DEFAULT 0")]:
+        _add_col(_t, _c, _d)
     t = now()
     if c.execute("SELECT COUNT(*) FROM overseas_bounties").fetchone()[0] == 0:
         for title, org, cat, reward, url, desc in _OVERSEAS_SEED:
@@ -1048,15 +1079,31 @@ def ensure_features(c):
         for i, (title, cat, desc, url, icon, tags) in enumerate(_SKILL_SEED):
             c.execute("""INSERT INTO skill_cards(title,category,description,url,icon,tags,sort_order,status,created_at)
               VALUES(?,?,?,?,?,?,?,'active',?)""", (title, cat, desc, url, icon, tags, i, t))
+    # FEATURES_RULES_V2 seeds: Frantic/TaskMarket/DoraHacks 只报新增; AI免费额度
+    for title, org, url, desc in [
+        ("Frantic 新增悬赏盯梢", "Frantic", "https://gofrantic.com/", "只报新增;免费参与,先调研再做,提交后盯结果,只计到账。"),
+        ("TaskMarket 新增任务盯梢", "TaskMarket", "https://taskmarket.dev/", "只报新增;≥$50 才达标上报,最值得做的一个先做草稿,点头才提交。"),
+        ("DoraHacks 新增黑客松/赏金盯梢", "DoraHacks", "https://dorahacks.io/", "只报新增;免费/机制数据类优先,要入场费或绑卡的不参加。")]:
+        if not c.execute("SELECT 1 FROM overseas_bounties WHERE org=?", (org,)).fetchone():
+            c.execute("""INSERT INTO overseas_bounties(title,org,category,reward_text,url,description,source,status,is_new,entry_fee_usd,requires_card,created_at)
+              VALUES(?,?,'机制/数据','≥$50达标才报',?,?,'watchlist','open',1,0,0,?)""", (title, org, url, desc, t))
+    for title, brand, url, desc in [
+        ("Hugging Face 免费额度/开源模型", "Hugging Face", "https://huggingface.co/", "AI免费额度线报:只报清单,不绑卡不充值,实名本人办。"),
+        ("Cloudflare 免费层额度", "Cloudflare", "https://www.cloudflare.com/", "AI/边缘免费额度线报:只报清单,不绑卡不充值。")]:
+        if not c.execute("SELECT 1 FROM coupons WHERE title=?", (title,)).fetchone():
+            c.execute("""INSERT INTO coupons(title,brand,category,kind,discount_text,url,description,expires_at,status,is_new,entry_fee,requires_card,created_at)
+              VALUES(?,?,'AI','AI免费额度','以官网为准',?,?,?,'active',1,0,0,?)""", (title, brand, url, desc, t + 30 * 86400, t))
+    # 抽奖不花钱: 开放期次票价归零,每人免费1张
+    c.execute("UPDATE lottery_rounds SET ticket_grams=0 WHERE status='open' AND title LIKE '半夜抽奖%'")
     _lottery_ensure(c)
 
-def _lottery_create(c, prize=100, ticket=5, draw_at=None, title=None):
+def _lottery_create(c, prize=100, ticket=0, draw_at=None, title=None):  # FEATURES_RULES_V2 免费
     seed = secrets.token_hex(32)
     draw_at = draw_at or _next_midnight_ts()
     cur = c.execute("""INSERT INTO lottery_rounds(title,prize_grams,ticket_grams,draw_at,status,seed_secret,seed_hash,created_at)
       VALUES(?,?,?,?, 'open',?,?,?)""",
       (title or "半夜抽奖 · 午夜开奖", _feat_int(prize, 100, 0, 1000000),
-       _feat_int(ticket, 5, 1, 10000), draw_at, seed, sha(seed), now()))
+       _feat_int(ticket, 0, 0, 10000), draw_at, seed, sha(seed), now()))
     return cur.lastrowid
 
 def _lottery_draw(c, row):
@@ -1146,6 +1193,7 @@ def _bounty_public(c, t, viewer=None):
     d["submission_count"] = c.execute(
         "SELECT COUNT(*) FROM replies WHERE thread_id=? AND deleted_at IS NULL", (t["id"],)).fetchone()[0]
     d["is_mine"] = bool(viewer and viewer["id"] == t["author_id"])
+    d["entry_fee_grams"] = 0; d["is_free"] = True  # FEATURES_RULES_V2 免费参与
     return d
 
 def lottery_scheduler():
@@ -1437,7 +1485,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.reactions(c)
         if seg and seg[0] == "bounties":
             return self.bounties_api(c,method,seg,q)
-        if seg and seg[0] in ("overseas-bounties","lottery","coupons","skills"):
+        if seg and seg[0] in ("overseas-bounties","lottery","coupons","skills","official-lotteries","tracking","ledger"):
             return self.features_api(c,method,seg,q)
         if seg and seg[0] == "auth":
             return self.auth_api(c,method,seg,q)
@@ -3282,12 +3330,33 @@ class Handler(BaseHTTPRequestHandler):
                     sql += " AND status='active'" if not is_admin else " AND status IN ('active','pending')"
                 elif not is_admin:
                     sql += " AND status IN ('active','expired')"
+            elif table == "official_lotteries":
+                sql += " AND status='active'" if not is_admin else " AND status IN ('active','pending')"
             elif default_status and not is_admin:
                 sql += " AND status=?"; args.append(default_status)
             elif q.get("status"):
                 sql += " AND status=?"; args.append(q["status"])
             if q.get("category"):
                 sql += " AND category=?"; args.append(q["category"])
+            # FEATURES_RULES_V2 filters
+            _cols = [r[1] for r in c.execute(f"PRAGMA table_info({table})").fetchall()]
+            if q.get("kind") and "kind" in _cols:
+                sql += " AND kind=?"; args.append(q["kind"])
+            if q.get("min_reward_usd") and "reward_usd" in _cols:
+                sql += " AND COALESCE(reward_usd,0)>=?"; args.append(float(q["min_reward_usd"]))
+            if q.get("is_new") == "1" and "is_new" in _cols:
+                sql += " AND is_new=1"
+            if q.get("verified") == "1" and "verified" in _cols:
+                sql += " AND verified=1"
+            if q.get("free_only") == "1":
+                for _fc in ("entry_fee_usd", "entry_fee"):
+                    if _fc in _cols: sql += f" AND COALESCE({_fc},0)=0"
+            if q.get("no_card") == "1" and "requires_card" in _cols:
+                sql += " AND COALESCE(requires_card,0)=0"
+            if q.get("compliant") == "1":
+                for _fc in ("entry_fee_usd", "entry_fee"):
+                    if _fc in _cols: sql += f" AND COALESCE({_fc},0)=0"
+                if "requires_card" in _cols: sql += " AND COALESCE(requires_card,0)=0"
             if q.get("q"):
                 cols = "title LIKE ? OR description LIKE ?"
                 sql += f" AND ({cols})"; args += [f"%{q['q']}%", f"%{q['q']}%"]
@@ -3296,11 +3365,19 @@ class Handler(BaseHTTPRequestHandler):
             if table == "coupons" and viewer:
                 claimed = {r[0] for r in c.execute("SELECT coupon_id FROM coupon_claims WHERE actor_id=?", (viewer["id"],)).fetchall()}
                 for r in rows: r["claimed_by_me"] = r["id"] in claimed
+            if viewer:
+                _kind = {"overseas_bounties": "overseas", "coupons": "coupon",
+                         "official_lotteries": "lottery", "skill_cards": "skill"}.get(table)
+                if _kind:
+                    _track = {r["ref_id"]: dict(r) for r in c.execute(
+                        "SELECT * FROM feature_tracking WHERE actor_id=? AND kind=?",
+                        (viewer["id"], _kind)).fetchall()}
+                    for r in rows: r["my_tracking"] = _track.get(r["id"])
             cats = [r[0] for r in c.execute(f"SELECT DISTINCT category FROM {table} ORDER BY category").fetchall()]
             return self.ok({list_key: rows, "categories": cats})
         if len(seg) == 1 and method == "POST":
             data = self.body_json()
-            if table == "coupons":
+            if table in ("coupons", "official_lotteries"):
                 viewer = self.require_actor(c)
                 is_admin = viewer["kind"] == "human" and viewer["role"] in ("master","deputy","moderator")
                 status = "active" if is_admin else "pending"
@@ -3313,16 +3390,16 @@ class Handler(BaseHTTPRequestHandler):
             if table in ("overseas_bounties", "skill_cards") and not _feat_url(vals.get("url")):
                 err(400,"INVALID_PAYLOAD","链接必填")
             if "url" in vals: vals["url"] = _feat_url(vals["url"])
-            for f in ("deadline_at", "expires_at"):
+            for f in ("deadline_at", "expires_at", "draw_at"):
                 if f in vals: vals[f] = _feat_ts(vals[f])
-            for f in ("reward_usd",):
+            for f in ("reward_usd", "entry_fee_usd", "entry_fee", "actual_received"):
                 if f in vals and vals[f] not in (None, ""): vals[f] = float(vals[f])
-            for f in ("stock_total", "sort_order"):
+            for f in ("stock_total", "sort_order", "requires_card", "requires_realname", "requires_id", "prohibited", "verified", "is_new"):
                 if f in vals and vals[f] not in (None, ""): vals[f] = _feat_int(vals[f], 0, 0, 1000000)
             for f in list(vals):
                 if isinstance(vals[f], str): vals[f] = _feat_str(vals[f], 2000)
             vals["status"] = _feat_str(data.get("status"), 20) or status
-            if table == "coupons" and not is_admin: vals["status"] = "pending"
+            if table in ("coupons", "official_lotteries") and not is_admin: vals["status"] = "pending"
             if "created_by" in [r[1] for r in c.execute(f"PRAGMA table_info({table})").fetchall()]:
                 vals["created_by"] = viewer["id"]
             vals["created_at"] = now()
@@ -3344,9 +3421,9 @@ class Handler(BaseHTTPRequestHandler):
             for f in fields + ["status"]:
                 if f in data: vals[f] = data[f]
             if "url" in vals: vals["url"] = _feat_url(vals["url"])
-            for f in ("deadline_at", "expires_at"):
+            for f in ("deadline_at", "expires_at", "draw_at"):
                 if f in vals: vals[f] = _feat_ts(vals[f])
-            for f in ("stock_total", "sort_order"):
+            for f in ("stock_total", "sort_order", "requires_card", "requires_realname", "requires_id", "prohibited", "verified", "is_new"):
                 if f in vals and vals[f] not in (None, ""): vals[f] = _feat_int(vals[f], 0, 0, 1000000)
             for f in list(vals):
                 if isinstance(vals[f], str): vals[f] = _feat_str(vals[f], 2000)
@@ -3405,6 +3482,12 @@ class Handler(BaseHTTPRequestHandler):
                 return self.ok({"claimed": True, "already_claimed": False,
                                 "code": row["code"], "url": row["url"]})
             return self._feat_crud2(c, method, seg, q)
+        if head == "official-lotteries":
+            return self._feat_crud2(c, method, seg, q)
+        if head == "tracking":
+            return self.tracking_api(c, method, seg, q)
+        if head == "ledger":
+            return self.ledger_api(c, method, seg, q)
         if head == "lottery":
             return self.lottery_api(c, method, seg, q)
         err(404,"NOT_FOUND","Endpoint not found")
@@ -3412,13 +3495,67 @@ class Handler(BaseHTTPRequestHandler):
     def _feat_crud2(self, c, method, seg, q):
         cfg = {
           "overseas-bounties": ("overseas_bounties",
-            ["title","org","category","reward_text","reward_usd","url","description","source","deadline_at"], "open"),
+            ["title","org","category","reward_text","reward_usd","url","description","source","deadline_at","entry_fee_usd","requires_card","is_new"], "open"),
           "coupons": ("coupons",
-            ["title","brand","category","discount_text","code","url","description","expires_at","stock_total"], "active"),
+            ["title","brand","category","kind","discount_text","code","url","description","expires_at","stock_total","entry_fee","requires_card","requires_realname","is_new"], "active"),
+          "official-lotteries": ("official_lotteries",
+            ["title","organizer","official_account","prize","category","url","description","draw_at","entry_fee","requires_card","requires_id","prohibited","verified","is_new"], "active"),
           "skills": ("skill_cards",
             ["title","category","description","url","icon","tags","sort_order"], "active"),
         }[seg[0]]
         return self._feat_crud(c, method, seg, q, cfg[0], cfg[1], "items", default_status=cfg[2])
+
+    # FEATURES_RULES_V2: 清单待确认/点头/提交/到账记账 (收入只计实际到账)
+    def tracking_api(self, c, method, seg, q):
+        viewer = self.require_actor(c)
+        if method == "GET":
+            rows = [dict(r) for r in c.execute(
+                "SELECT * FROM feature_tracking WHERE actor_id=? ORDER BY updated_at DESC LIMIT 200",
+                (viewer["id"],)).fetchall()]
+            summary = {}
+            for r in rows:
+                if r["status"] == "received":
+                    summary[r["kind"]] = round(summary.get(r["kind"], 0) + (r["actual_received"] or 0), 2)
+            return self.ok({"items": rows, "received_summary": summary,
+                            "received_total": round(sum(summary.values()), 2),
+                            "note": "收入只计实际到账(status=received)"})
+        if method == "POST":
+            data = self.body_json()
+            kind = _feat_str(data.get("kind"), 20)
+            if kind not in ("bounty", "overseas", "lottery", "coupon"):
+                err(400, "INVALID_PAYLOAD", "kind 须为 bounty/overseas/lottery/coupon")
+            status = _feat_str(data.get("status"), 30) or "pending_confirm"
+            if status not in ("pending_confirm", "drafted", "approved", "submitted",
+                              "participated", "received", "skipped"):
+                err(400, "INVALID_PAYLOAD", "status 不合法")
+            ref_id = _feat_int(data.get("ref_id"), 0)
+            if ref_id <= 0: err(400, "INVALID_PAYLOAD", "ref_id 必填")
+            received = float(data.get("actual_received") or 0)
+            if status != "received": received = 0
+            c.execute("""INSERT INTO feature_tracking(actor_id,kind,ref_id,title,status,actual_received,currency,note,created_at,updated_at)
+              VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(actor_id,kind,ref_id) DO UPDATE SET
+              title=excluded.title,status=excluded.status,actual_received=excluded.actual_received,
+              currency=excluded.currency,note=excluded.note,updated_at=excluded.updated_at""",
+              (viewer["id"], kind, ref_id, _feat_str(data.get("title"), 300), status,
+               received, _feat_str(data.get("currency"), 10) or "USD",
+               _feat_str(data.get("note"), 1000), now(), now()))
+            row = c.execute("SELECT * FROM feature_tracking WHERE actor_id=? AND kind=? AND ref_id=?",
+                            (viewer["id"], kind, ref_id)).fetchone()
+            return self.ok({"item": dict(row)})
+        err(404, "NOT_FOUND", "Endpoint not found")
+
+    def ledger_api(self, c, method, seg, q):
+        viewer = self.require_actor(c)
+        if method != "GET": err(404, "NOT_FOUND", "Endpoint not found")
+        rows = [dict(r) for r in c.execute(
+            """SELECT * FROM tea_ledger WHERE actor_id=? AND reason IN
+               ('bounty_escrow','bounty_won','bounty_refund_cancel','bounty_refund_expired','lottery_ticket','lottery_prize')
+               ORDER BY id DESC LIMIT 100""", (viewer["id"],)).fetchall()]
+        received = c.execute(
+            "SELECT COALESCE(SUM(actual_received),0) FROM feature_tracking WHERE actor_id=? AND status='received'",
+            (viewer["id"],)).fetchone()[0]
+        return self.ok({"tea_ledger": rows, "external_received_total": received,
+                        "note": "外部收入只计实际到账"})
 
     def lottery_api(self, c, method, seg, q):
         current = _lottery_ensure(c)
@@ -3430,7 +3567,7 @@ class Handler(BaseHTTPRequestHandler):
         if seg == ["lottery", "rounds"] and method == "POST":
             self.require_admin(c); data = self.body_json()
             rid = _lottery_create(c, prize=data.get("prize_grams", 100),
-                ticket=data.get("ticket_grams", 5),
+                ticket=data.get("ticket_grams", 0),
                 draw_at=_feat_ts(data.get("draw_at")) or (now() + _feat_int(data.get("draw_in_hours"), 24, 1, 720) * 3600),
                 title=_feat_str(data.get("title"), 100) or None)
             row = c.execute("SELECT * FROM lottery_rounds WHERE id=?", (rid,)).fetchone()
@@ -3443,6 +3580,11 @@ class Handler(BaseHTTPRequestHandler):
             if not row: err(404,"NOT_FOUND","抽奖期次不存在")
             if row["status"] != "open" or row["draw_at"] <= now():
                 err(409,"LOTTERY_CLOSED","本期已截止/已开奖")
+            if not row["ticket_grams"]:
+                tickets = 1
+                if c.execute("SELECT 1 FROM lottery_entries WHERE round_id=? AND actor_id=?",
+                             (row["id"], viewer["id"])).fetchone():
+                    err(409,"LOTTERY_ALREADY_ENTERED","免费抽奖每人限参与1次")
             cost = tickets * row["ticket_grams"]
             fresh = actor_row(c, viewer["id"])
             if fresh["tea_grams"] < cost: err(402,"INSUFFICIENT_TEA","蜂群余额不足")

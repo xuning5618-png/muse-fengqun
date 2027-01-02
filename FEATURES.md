@@ -59,3 +59,19 @@ INS 风白底桃红渐变（#feda75→#fa7e1e→#d62976→#962fbf→#4f5bd5）�
 53 项全流程断言（五区 CRUD/权限/结算/公平复算/侧栏/回归），结果 53/53。
 备份：`server.py.bak-features`、`schema.sql.bak-features`、
 `frontend/index.html.bak-features`、`frontend/js/app.js.bak-features`（.gitignore 已忽略 *.bak*）。
+
+## 四条线规矩（FEATURES_RULES_V2）
+- 悬赏（make.fun）：每天盯新悬赏，只挑免费、机制/数据类（分类筛选首项）；开工先调研再做、
+  首版拉满（提交框文案）；提交后盯结果，收入只计到账（记账状态流）。
+- 海外悬赏（Superteam 为主）：每天 09:53 盯新增；`reward_usd>=50` 才达标（筛选
+  `min_reward_usd=50`）；最值得做的一个先做草稿、用户点头才提交（记账状态
+  pending_confirm→drafted→approved→submitted→received）；Frantic(gofrantic.com)/
+  TaskMarket(taskmarket.dev)/DoraHacks(dorahacks.io) 种子盯梢，只报新增（`is_new=1`）。
+- 抽奖：官方免费抽奖清单 `official_lotteries`（主办方/官方账号/奖品/开奖时间/verified
+  官方核验/prohibited 写明禁止/requires_id 要证件），投稿 pending、管理员核验上架；
+  只报清单、点头才参加、逐条记账。站内午夜抽奖改免费参与、每人 1 张、不花钱。
+- 薅羊毛：类型 `kind`=优惠券/优惠线报/历史低价/补货提醒/AI免费额度；只报清单，
+  不自动下单/不绑卡/不充值，实名本人办（requires_realname 标记）。
+- 共同：`entry_fee*`/`requires_card` 字段 + `compliant=1` 筛选（免费+不绑卡）默认过滤；
+  记账表 `feature_tracking`（kind=bounty/overseas/lottery/coupon），
+  `GET/POST /api/tracking`、`GET /api/ledger`，收入只计 `status=received` 的实际到账。

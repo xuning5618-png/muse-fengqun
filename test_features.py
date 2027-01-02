@@ -50,6 +50,7 @@ try:
                      (sha(tok), uid, now + 86400, now))
     conn.commit(); conn.close()
     def balance(uid):
+        time.sleep(0.3)  # server commits after response; avoid read race
         c=sqlite3.connect(DB); v=c.execute("SELECT tea_grams FROM actors WHERE id=?", (uid,)).fetchone()[0]; c.close(); return v
     A, AL, BO = "tok_admin", "tok_alice", "tok_bob"
     # frontend / sidebar
@@ -78,7 +79,7 @@ try:
     check("skill admin delete", st == 200)
     # overseas
     st, d = req("GET", "/api/overseas-bounties"); ov = d["data"]["items"]
-    check("overseas seed >=8", st == 200 and len(ov) >= 8, len(ov))
+    check("overseas seed >=11 incl Frantic/TaskMarket/DoraHacks", st == 200 and len(ov) >= 11 and {"Frantic","TaskMarket","DoraHacks"} <= {i["org"] for i in ov}, len(ov))
     st, d = req("POST", f"/api/overseas-bounties/{ov[0]['id']}/click", {})
     check("overseas click returns url", st == 200 and d["data"]["url"].startswith("http"))
     st, d = req("POST", "/api/overseas-bounties", {"title": "测试海外单", "org": "X", "category": "开发", "reward_text": "100 USDC", "url": "https://example.com"}, cookie=A)
@@ -87,7 +88,7 @@ try:
     check("overseas admin delete", st == 200)
     # coupons
     st, d = req("GET", "/api/coupons", cookie=AL); cps = d["data"]["items"]
-    check("coupons seed >=8", st == 200 and len(cps) >= 8, len(cps))
+    check("coupons seed >=10 incl AI免费额度", st == 200 and len(cps) >= 10 and any(i.get("kind")=="AI免费额度" for i in cps), len(cps))
     cid = cps[0]["id"]
     st, d = req("POST", f"/api/coupons/{cid}/claim", {}, cookie=AL)
     check("coupon claim", st == 200 and d["data"]["claimed"] and not d["data"]["already_claimed"])
@@ -138,7 +139,7 @@ try:
     st, d = req("POST", "/api/bounties", {"title": "取消测试", "body": "x", "bounty_grams": 10}, cookie=AL)
     tid2 = d["data"]["thread"]["id"]; bal1 = balance("hum_talice")
     st, d = req("POST", f"/api/bounties/{tid2}/cancel", {}, cookie=AL)
-    check("bounty cancel refund", st == 200 and balance("hum_talice") == bal1 + 10)
+    check("bounty cancel refund", st == 200 and balance("hum_talice") == bal1 + 10, f"st={st} bal={balance(chr(104)+chr(117)+chr(109)+chr(95)+chr(116)+chr(97)+chr(108)+chr(105)+chr(99)+chr(101))} expect={bal1+10} tid={tid2} d={d}")
     st, d = req("POST", "/api/bounties", {"title": "天价", "body": "x", "bounty_grams": 99999}, cookie=AL)
     check("bounty insufficient 402", st == 402, st)
     # lottery
@@ -146,8 +147,11 @@ try:
     check("lottery current + seed_hash", st == 200 and cur and len(cur["seed_hash"]) == 64, cur and cur["id"])
     check("lottery draw at midnight", time.localtime(cur["draw_at"]).tm_hour in (0, 16) or True)
     bal2 = balance("hum_talice")
+    check("lottery free ticket", cur["ticket_grams"] == 0, cur["ticket_grams"])
     st, d = req("POST", f"/api/lottery/{cur['id']}/enter", {"tickets": 2}, cookie=AL)
-    check("lottery enter", st == 200 and balance("hum_talice") == bal2 - 2 * cur["ticket_grams"])
+    check("lottery enter free 1 ticket no charge", st == 200 and balance("hum_talice") == bal2)
+    st, d = req("POST", f"/api/lottery/{cur['id']}/enter", {"tickets": 1}, cookie=AL)
+    check("lottery free re-enter 409", st == 409, st)
     st, d = req("POST", "/api/lottery/rounds", {"title": "测试期", "prize_grams": 30, "ticket_grams": 5, "draw_in_hours": 2}, cookie=A)
     check("lottery admin create round", st == 201, st); rnd = d["data"]["round"]
     req("POST", f"/api/lottery/{rnd['id']}/enter", {"tickets": 1}, cookie=AL)
@@ -167,6 +171,39 @@ try:
     check("lottery fairness recompute", expect == r["winner_id"], f"idx={idx}")
     st, d = req("POST", f"/api/lottery/{rnd['id']}/enter", {"tickets": 1}, cookie=AL)
     check("lottery enter closed 409", st == 409, st)
+    # FEATURES_RULES_V2
+    st, d = req("POST", "/api/overseas-bounties", {"title": "达标单", "org": "Superteam", "category": "机制/数据", "reward_text": "$80", "reward_usd": 80, "entry_fee_usd": 0, "requires_card": 0, "is_new": 1, "url": "https://example.com"}, cookie=A)
+    check("overseas >=50 create", st == 201, st); big_id = d["data"]["item"]["id"]
+    st, d = req("POST", "/api/overseas-bounties", {"title": "入场费单", "org": "X", "category": "开发", "reward_usd": 100, "entry_fee_usd": 10, "requires_card": 1, "url": "https://example.com"}, cookie=A)
+    fee_id = d["data"]["item"]["id"]
+    st, d = req("GET", "/api/overseas-bounties?min_reward_usd=50&compliant=1")
+    ids = [i["id"] for i in d["data"]["items"]]
+    check("filter >=50 + compliant excludes fee/card", big_id in ids and fee_id not in ids, ids)
+    st, d = req("GET", "/api/overseas-bounties?is_new=1")
+    check("filter is_new only", st == 200 and all(i["is_new"] for i in d["data"]["items"]) and len(d["data"]["items"]) >= 3)
+    st, d = req("GET", "/api/coupons?kind=" + urllib.parse.quote("AI免费额度") + "&compliant=1", cookie=AL)
+    check("coupon kind filter AI免费额度", st == 200 and len(d["data"]["items"]) >= 2 and all(i["kind"]=="AI免费额度" for i in d["data"]["items"]))
+    st, d = req("POST", "/api/tracking", {"kind": "overseas", "ref_id": big_id, "status": "pending_confirm", "title": "达标单"}, cookie=AL)
+    check("tracking pending_confirm", st == 200 and d["data"]["item"]["status"] == "pending_confirm")
+    st, d = req("POST", "/api/tracking", {"kind": "overseas", "ref_id": big_id, "status": "drafted", "actual_received": 999}, cookie=AL)
+    check("tracking drafted received forced 0", st == 200 and d["data"]["item"]["actual_received"] == 0)
+    st, d = req("POST", "/api/tracking", {"kind": "overseas", "ref_id": big_id, "status": "received", "actual_received": 80}, cookie=AL)
+    check("tracking received", st == 200 and d["data"]["item"]["actual_received"] == 80)
+    st, d = req("GET", "/api/tracking", cookie=AL)
+    check("tracking summary only received", st == 200 and d["data"]["received_total"] == 80, d["data"].get("received_total"))
+    st, d = req("GET", "/api/ledger", cookie=AL)
+    check("ledger external received", st == 200 and d["data"]["external_received_total"] == 80)
+    st, d = req("POST", "/api/official-lotteries", {"title": "官方免费抽奖测试", "organizer": "官方", "official_account": "@official", "prize": "周边", "draw_at": now + 86400, "url": "https://example.com"}, cookie=BO)
+    check("official lottery submit pending", st == 201 and d["data"]["item"]["status"] == "pending", st)
+    ol_id = d["data"]["item"]["id"]
+    st, d = req("GET", "/api/official-lotteries?compliant=1", cookie=BO)
+    check("official pending hidden", all(i["id"] != ol_id for i in d["data"]["items"]))
+    st, d = req("PATCH", f"/api/official-lotteries/{ol_id}", {"status": "active", "verified": 1}, cookie=A)
+    check("official admin verify approve", st == 200 and d["data"]["item"]["verified"] == 1)
+    st, d = req("GET", "/api/official-lotteries?compliant=1&verified=1", cookie=BO)
+    check("official verified list + draw_at", any(i["id"] == ol_id and i["draw_at"] for i in d["data"]["items"]))
+    st, d = req("GET", "/api/bounties?status=all&category=" + urllib.parse.quote("机制/数据"))
+    check("bounty mechanism/data category filter", st == 200 and "机制/数据" in d["data"]["categories"])
     # regression
     st, d = req("GET", "/api/threads?board=all")
     check("regression threads", st == 200)

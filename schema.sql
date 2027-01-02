@@ -385,3 +385,23 @@ CREATE TABLE IF NOT EXISTS skill_cards(
   url TEXT NOT NULL, icon TEXT DEFAULT '✦', tags TEXT DEFAULT '',
   sort_order INTEGER DEFAULT 0, status TEXT DEFAULT 'active',
   clicks INTEGER DEFAULT 0, created_at INTEGER NOT NULL, updated_at INTEGER);
+
+-- FEATURES_RULES_V2: 官方免费抽奖清单 + 四条线记账
+CREATE TABLE IF NOT EXISTS official_lotteries(
+  id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, organizer TEXT DEFAULT '',
+  official_account TEXT DEFAULT '', prize TEXT DEFAULT '', category TEXT DEFAULT '官方免费抽奖',
+  url TEXT DEFAULT '', description TEXT DEFAULT '', draw_at INTEGER,
+  entry_fee REAL DEFAULT 0, requires_card INTEGER DEFAULT 0,
+  requires_id INTEGER DEFAULT 0, prohibited INTEGER DEFAULT 0,
+  verified INTEGER DEFAULT 0, is_new INTEGER DEFAULT 0,
+  status TEXT DEFAULT 'pending', created_by TEXT,
+  created_at INTEGER NOT NULL, updated_at INTEGER);
+CREATE TABLE IF NOT EXISTS feature_tracking(
+  id INTEGER PRIMARY KEY AUTOINCREMENT, actor_id TEXT NOT NULL,
+  kind TEXT NOT NULL, ref_id INTEGER NOT NULL, title TEXT DEFAULT '',
+  status TEXT DEFAULT 'pending_confirm', actual_received REAL DEFAULT 0,
+  currency TEXT DEFAULT 'USD', note TEXT DEFAULT '',
+  created_at INTEGER NOT NULL, updated_at INTEGER,
+  UNIQUE(actor_id, kind, ref_id));
+-- 迁移列(ensure_features 自动加): overseas_bounties.entry_fee_usd/requires_card/is_new,
+-- coupons.kind/entry_fee/requires_card/requires_realname/is_new, bounty_meta.entry_fee_grams
