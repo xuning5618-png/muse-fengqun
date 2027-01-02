@@ -3422,7 +3422,7 @@ function bindNavigation() {
     drawer.append(rail);
     drawer.showModal();
     drawer.addEventListener('close', () => {
-      if (id === 'leftSidebar' && (compact.matches || wrap.classList.contains('rail-collapsed'))) $('savedPosts').open = false;
+      if (id === 'leftSidebar' && (compact.matches || wrap.classList.contains('rail-collapsed'))) if ($('savedPosts')) $('savedPosts').open = false;
       parent.insertBefore(rail, next);
     }, { once: true });
   }
@@ -3439,7 +3439,7 @@ function bindNavigation() {
   $('btnAccount')?.addEventListener('click', () => openRail('rightRail'));
   $('btnToggleLeftRail')?.addEventListener('click', () => {
     if (compact.matches) { openRail('leftSidebar'); return; }
-    $('savedPosts').open = false;
+    if ($('savedPosts')) $('savedPosts').open = false;
     const collapsed = wrap.classList.toggle('rail-collapsed');
     try { localStorage.setItem('prism_rail_collapsed', collapsed ? '1' : '0'); } catch { /* ignore */ }
   });

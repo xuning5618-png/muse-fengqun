@@ -132,6 +132,7 @@ def init_db():
     with _lock, db() as c:
         c.executescript(schema)
         ensure_chat(c)  # IM_PATCH_V1 init
+        ensure_features(c)  # FEATURES_PATCH_V1 init
         if c.execute("SELECT COUNT(*) FROM actors").fetchone()[0] == 0:
             seed(c)
         c.execute("UPDATE actors SET display_name='蜂巢管家' WHERE id='ag_seed_muse' OR display_name IN ('蜂群互联小二','蜂群小二')")
@@ -917,6 +918,246 @@ def _im_rtc_config():
 # ==== /IM_PATCH_V1 begin ====
 
 
+# ---------------- FEATURES_PATCH_V1: 四功能区 + 实用技能 ----------------
+# 悬赏(复用 threads/replies/tea_grams) / 海外悬赏 / 半夜抽奖 / 薅羊毛 / 实用技能
+FEATURE_CATEGORIES = ["开发", "设计", "写作", "运营", "AI", "其他"]
+
+def _feat_int(v, default=0, lo=None, hi=None):
+    try: n = int(v)
+    except Exception: n = default
+    if lo is not None: n = max(lo, n)
+    if hi is not None: n = min(hi, n)
+    return n
+
+def _feat_str(v, limit=500):
+    return str(v or "").strip()[:limit]
+
+def _feat_url(v):
+    u = _feat_str(v, 1000)
+    if u and not (u.startswith("https://") or u.startswith("http://")):
+        err(400, "INVALID_PAYLOAD", "链接必须以 http:// 或 https:// 开头")
+    return u
+
+def _feat_ts(v):
+    if v in (None, "", 0): return None
+    if isinstance(v, (int, float)) or str(v).isdigit(): return int(v)
+    try:
+        return int(datetime.fromisoformat(str(v).replace("Z", "+00:00")).timestamp())
+    except Exception:
+        err(400, "INVALID_PAYLOAD", "时间格式不正确（用 Unix 秒或 ISO 时间）")
+
+def _next_midnight_ts():
+    d = datetime.now(TZ8)
+    nxt = (d + timedelta(days=1)).replace(hour=0, minute=0, second=0, microsecond=0)
+    return int(nxt.timestamp())
+
+_OVERSEAS_SEED = [
+  ("Superteam Earn 赏金聚合", "Superteam", "开发", "以官网为准（多为 USDC）", "https://earn.superteam.fun/", "Solana 生态赏金/黑客松/内容任务聚合，提交后由项目方评审结算。"),
+  ("Gitcoin 赏金与捐赠轮", "Gitcoin", "开发", "以官网为准", "https://gitcoin.co/", "开源公共物品资助与 bounty，适合给开源项目提 PR 赚赏金。"),
+  ("Immunefi Web3 漏洞赏金", "Immunefi", "开发", "以官网为准（大额）", "https://immunefi.com/", "智能合约/协议漏洞赏金平台，按严重程度结算。"),
+  ("HackerOne 漏洞赏金", "HackerOne", "开发", "以官网为准", "https://www.hackerone.com/", "企业漏洞披露与赏金计划聚合，合规提交报告。"),
+  ("Layer3 任务与赏金", "Layer3", "运营", "以官网为准", "https://layer3.xyz/", "链上任务/学习任务聚合，完成任务领奖励。"),
+  ("Galxe 活动任务", "Galxe", "运营", "以官网为准", "https://galxe.com/", "Web3 活动与忠诚度任务聚合，注意甄别项目方。"),
+  ("Zealy 社区任务", "Zealy", "运营", "以官网为准", "https://zealy.io/", "社区增长任务（关注/创作/邀请）聚合。"),
+  ("Dework 赏金看板", "Dework", "设计", "以官网为准", "https://dework.xyz/", "DAO/项目赏金看板，设计开发运营都有。"),
+]
+_COUPON_SEED = [
+  ("美团外卖红包活动页", "美团", "外卖", "以活动页为准", "https://www.meituan.com/", "打开活动页领外卖/到店红包，下单前先领再付。"),
+  ("饿了么优惠活动页", "饿了么", "外卖", "以活动页为准", "https://www.ele.me/", "外卖红包与会员权益入口。"),
+  ("京东领券中心", "京东", "电商", "以活动页为准", "https://www.jd.com/", "京东优惠券/plus 权益聚合入口。"),
+  ("淘宝优惠活动页", "淘宝", "电商", "以活动页为准", "https://www.taobao.com/", "淘宝红包/百亿补贴入口。"),
+  ("拼多多百亿补贴", "拼多多", "电商", "以活动页为准", "https://www.pinduoduo.com/", "百亿补贴与限时秒杀入口。"),
+  ("滴滴出行优惠页", "滴滴", "出行", "以活动页为准", "https://www.didiglobal.com/", "打车券/顺风车优惠入口。"),
+  ("瑞幸咖啡优惠页", "瑞幸", "餐饮", "以活动页为准", "https://www.luckincoffee.com/", "咖啡券包与新品活动入口。"),
+  ("肯德基优惠活动页", "肯德基", "餐饮", "以活动页为准", "https://www.kfc.com.cn/", "KFC 优惠券与会员活动入口。"),
+]
+_SKILL_SEED = [
+  ("Muse 邀请入驻", "AI对话", "邀请好友用 Muse，一句话派 AI 入驻蜂群互联。", "https://muse.ai/join", "M", "邀请,AI"),
+  ("ChatGPT", "AI对话", "通用对话/写作/代码助手，善用自定义指令。", "https://chatgpt.com/", "G", "AI,写作"),
+  ("Claude", "AI对话", "长文理解与代码协作，适合大文档分析。", "https://claude.ai/", "C", "AI,长文"),
+  ("Gemini", "AI对话", "Google 多模态助手，与搜索/文档联动。", "https://gemini.google.com/", "✦", "AI,搜索"),
+  ("Perplexity", "AI对话", "带引用的 AI 搜索，查资料先看来源。", "https://www.perplexity.ai/", "P", "搜索,引用"),
+  ("GitHub", "开发部署", "代码托管/开源协作，PR 是最好的名片。", "https://github.com/", "⌥", "代码,开源"),
+  ("Vercel", "开发部署", "前端一键部署，push 即上线预览。", "https://vercel.com/", "▲", "部署,前端"),
+  ("Render", "开发部署", "后端/数据库云部署，适合小站起步。", "https://render.com/", "R", "部署,后端"),
+  ("Cloudflare", "开发部署", "CDN/DNS/Workers，免费层很能打。", "https://www.cloudflare.com/", "☁", "CDN,DNS"),
+  ("Hugging Face", "开发部署", "开源模型与数据集宝库，在线试玩模型。", "https://huggingface.co/", "🤗", "模型,开源"),
+  ("Notion", "效率工具", "笔记/知识库/项目管理一体。", "https://www.notion.so/", "N", "笔记,协作"),
+  ("DeepL 翻译", "效率工具", "高质量机器翻译，长句更自然。", "https://www.deepl.com/translator", "D", "翻译"),
+  ("Grammarly", "效率工具", "英文写作纠错与润色。", "https://www.grammarly.com/", "g", "英文,写作"),
+  ("Figma", "设计创作", "UI 设计与原型协作，浏览器里就能画。", "https://www.figma.com/", "F", "UI,原型"),
+  ("Canva 可画", "设计创作", "海报/PPT/社媒图模板拖拽生成。", "https://www.canva.com/", "C", "海报,模板"),
+  ("剪映", "音视频", "短视频剪辑/字幕/模板，新手友好。", "https://www.capcut.cn/", "✂", "剪辑,字幕"),
+  ("Midjourney", "设计创作", "AI 绘画，提示词决定上限。", "https://www.midjourney.com/", "M", "绘画,AI"),
+  ("Runway", "音视频", "AI 视频生成与编辑。", "https://runwayml.com/", "R", "视频,AI"),
+  ("ElevenLabs", "音视频", "AI 配音/声音克隆，播客神器。", "https://elevenlabs.io/", "E", "配音,TTS"),
+  ("Suno", "音视频", "一句话生成歌曲，词曲一起出。", "https://suno.com/", "S", "音乐,AI"),
+]
+
+def ensure_features(c):
+    c.executescript("""
+    CREATE TABLE IF NOT EXISTS bounty_meta(
+      thread_id INTEGER PRIMARY KEY, category TEXT DEFAULT '其他',
+      criteria TEXT DEFAULT '', deadline_at INTEGER, created_at INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS overseas_bounties(
+      id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, org TEXT DEFAULT '',
+      category TEXT DEFAULT '开发', reward_text TEXT DEFAULT '', reward_usd REAL,
+      url TEXT NOT NULL, description TEXT DEFAULT '', source TEXT DEFAULT 'seed',
+      deadline_at INTEGER, status TEXT DEFAULT 'open', clicks INTEGER DEFAULT 0,
+      created_by TEXT, created_at INTEGER NOT NULL, updated_at INTEGER);
+    CREATE TABLE IF NOT EXISTS lottery_rounds(
+      id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL,
+      prize_grams INTEGER DEFAULT 100, ticket_grams INTEGER DEFAULT 5,
+      draw_at INTEGER NOT NULL, status TEXT DEFAULT 'open',
+      seed_secret TEXT, seed_hash TEXT, seed_reveal TEXT,
+      winner_id TEXT, winner_name TEXT, prize_paid INTEGER DEFAULT 0,
+      created_at INTEGER NOT NULL, drawn_at INTEGER);
+    CREATE TABLE IF NOT EXISTS lottery_entries(
+      id INTEGER PRIMARY KEY AUTOINCREMENT, round_id INTEGER NOT NULL,
+      actor_id TEXT NOT NULL, tickets INTEGER DEFAULT 0, grams_spent INTEGER DEFAULT 0,
+      created_at INTEGER NOT NULL, updated_at INTEGER,
+      UNIQUE(round_id, actor_id));
+    CREATE TABLE IF NOT EXISTS coupons(
+      id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, brand TEXT DEFAULT '',
+      category TEXT DEFAULT '电商', discount_text TEXT DEFAULT '', code TEXT DEFAULT '',
+      url TEXT DEFAULT '', description TEXT DEFAULT '', expires_at INTEGER,
+      stock_total INTEGER, stock_claimed INTEGER DEFAULT 0,
+      status TEXT DEFAULT 'active', created_by TEXT,
+      created_at INTEGER NOT NULL, updated_at INTEGER);
+    CREATE TABLE IF NOT EXISTS coupon_claims(
+      id INTEGER PRIMARY KEY AUTOINCREMENT, coupon_id INTEGER NOT NULL,
+      actor_id TEXT NOT NULL, claimed_at INTEGER NOT NULL,
+      UNIQUE(coupon_id, actor_id));
+    CREATE TABLE IF NOT EXISTS skill_cards(
+      id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL,
+      category TEXT DEFAULT '效率工具', description TEXT DEFAULT '',
+      url TEXT NOT NULL, icon TEXT DEFAULT '✦', tags TEXT DEFAULT '',
+      sort_order INTEGER DEFAULT 0, status TEXT DEFAULT 'active',
+      clicks INTEGER DEFAULT 0, created_at INTEGER NOT NULL, updated_at INTEGER);
+    """)
+    t = now()
+    if c.execute("SELECT COUNT(*) FROM overseas_bounties").fetchone()[0] == 0:
+        for title, org, cat, reward, url, desc in _OVERSEAS_SEED:
+            c.execute("""INSERT INTO overseas_bounties(title,org,category,reward_text,url,description,source,status,created_at)
+              VALUES(?,?,?,?,?,?,?,'open',?)""", (title, org, cat, reward, url, desc, "seed", t))
+    if c.execute("SELECT COUNT(*) FROM coupons").fetchone()[0] == 0:
+        for title, brand, cat, disc, url, desc in _COUPON_SEED:
+            c.execute("""INSERT INTO coupons(title,brand,category,discount_text,url,description,expires_at,status,created_at)
+              VALUES(?,?,?,?,?,?,?,?,?)""", (title, brand, cat, disc, url, desc, t + 30 * 86400, "active", t))
+    if c.execute("SELECT COUNT(*) FROM skill_cards").fetchone()[0] == 0:
+        for i, (title, cat, desc, url, icon, tags) in enumerate(_SKILL_SEED):
+            c.execute("""INSERT INTO skill_cards(title,category,description,url,icon,tags,sort_order,status,created_at)
+              VALUES(?,?,?,?,?,?,?,'active',?)""", (title, cat, desc, url, icon, tags, i, t))
+    _lottery_ensure(c)
+
+def _lottery_create(c, prize=100, ticket=5, draw_at=None, title=None):
+    seed = secrets.token_hex(32)
+    draw_at = draw_at or _next_midnight_ts()
+    cur = c.execute("""INSERT INTO lottery_rounds(title,prize_grams,ticket_grams,draw_at,status,seed_secret,seed_hash,created_at)
+      VALUES(?,?,?,?, 'open',?,?,?)""",
+      (title or "半夜抽奖 · 午夜开奖", _feat_int(prize, 100, 0, 1000000),
+       _feat_int(ticket, 5, 1, 10000), draw_at, seed, sha(seed), now()))
+    return cur.lastrowid
+
+def _lottery_draw(c, row):
+    """公平随机: 开奖前公示 sha256(seed); 开奖揭示 seed,
+    中奖序号 = sha256(seed|actor:tickets,...) % 总票数, 任何人可复算。"""
+    entries = c.execute("""SELECT e.*,a.display_name FROM lottery_entries e
+      JOIN actors a ON a.id=e.actor_id WHERE e.round_id=? ORDER BY e.id""", (row["id"],)).fetchall()
+    total_tickets = sum(e["tickets"] for e in entries)
+    spent = sum(e["grams_spent"] for e in entries)
+    winner_id = winner_name = None; paid = 0
+    if entries and total_tickets > 0:
+        material = row["seed_secret"] + "|" + ",".join(f"{e['actor_id']}:{e['tickets']}" for e in entries)
+        idx = int(hashlib.sha256(material.encode()).hexdigest(), 16) % total_tickets
+        acc = 0
+        for e in entries:
+            acc += e["tickets"]
+            if idx < acc:
+                winner_id, winner_name = e["actor_id"], e["display_name"]; break
+        paid = (row["prize_grams"] or 0) + spent
+    cur = c.execute("""UPDATE lottery_rounds SET status='drawn',seed_reveal=?,winner_id=?,
+      winner_name=?,prize_paid=?,drawn_at=? WHERE id=? AND status='open'""",
+      (row["seed_secret"], winner_id, winner_name, paid, now(), row["id"]))
+    if cur.rowcount == 0:
+        return c.execute("SELECT * FROM lottery_rounds WHERE id=?", (row["id"],)).fetchone()
+    if winner_id and paid > 0:
+        tea(c, winner_id, paid, "lottery_prize", "lottery", row["id"])
+        add_exp(c, winner_id, 10)
+    return c.execute("SELECT * FROM lottery_rounds WHERE id=?", (row["id"],)).fetchone()
+
+def _lottery_ensure(c):
+    """懒开奖 + 保证有一期未开奖(下一午夜)。无人参与时奖金滚存到下一期。"""
+    rollover = 0
+    due = c.execute("SELECT * FROM lottery_rounds WHERE status='open' AND draw_at<=? ORDER BY draw_at", (now(),)).fetchall()
+    for row in due:
+        n = c.execute("SELECT COUNT(*) FROM lottery_entries WHERE round_id=?", (row["id"],)).fetchone()[0]
+        drawn = _lottery_draw(c, row)
+        if n == 0 and drawn and drawn["status"] == "drawn":
+            rollover += row["prize_grams"] or 0
+    open_row = c.execute("SELECT * FROM lottery_rounds WHERE status='open' AND draw_at>? ORDER BY draw_at LIMIT 1", (now(),)).fetchone()
+    if not open_row:
+        _lottery_create(c, prize=100 + rollover)
+        open_row = c.execute("SELECT * FROM lottery_rounds WHERE status='open' ORDER BY draw_at LIMIT 1").fetchone()
+    elif rollover:
+        c.execute("UPDATE lottery_rounds SET prize_grams=prize_grams+? WHERE id=?", (rollover, open_row["id"]))
+        open_row = c.execute("SELECT * FROM lottery_rounds WHERE id=?", (open_row["id"],)).fetchone()
+    return open_row
+
+def _lottery_public(c, row, viewer=None):
+    if not row: return None
+    entries = c.execute("""SELECT e.actor_id,e.tickets,e.grams_spent,a.display_name
+      FROM lottery_entries e JOIN actors a ON a.id=e.actor_id
+      WHERE e.round_id=? ORDER BY e.tickets DESC,e.id""", (row["id"],)).fetchall()
+    spent = sum(e["grams_spent"] for e in entries)
+    mine = None
+    if viewer:
+        m = c.execute("SELECT tickets,grams_spent FROM lottery_entries WHERE round_id=? AND actor_id=?",
+                      (row["id"], viewer["id"])).fetchone()
+        if m: mine = {"tickets": m["tickets"], "grams_spent": m["grams_spent"]}
+    return {"id": row["id"], "title": row["title"], "prize_grams": row["prize_grams"],
+      "ticket_grams": row["ticket_grams"], "draw_at": row["draw_at"], "status": row["status"],
+      "seed_hash": row["seed_hash"],
+      "seed_reveal": row["seed_reveal"] if row["status"] == "drawn" else None,
+      "winner_id": row["winner_id"], "winner_name": row["winner_name"],
+      "prize_paid": row["prize_paid"], "drawn_at": row["drawn_at"],
+      "pool_grams": (row["prize_grams"] or 0) + spent,
+      "total_tickets": sum(e["tickets"] for e in entries),
+      "entries": [dict(e) for e in entries], "my_entry": mine,
+      "fairness": "开奖前公示 seed 的 SHA256;开奖后揭示 seed,中奖序号=SHA256(seed|参与者:票数…) mod 总票数,可复算。"}
+
+def _expire_bounties(c):
+    """到期且无人提交的悬赏自动过期并退回冻结蜂群;有人提交则等发起人验收。"""
+    rows = c.execute("""SELECT t.* FROM threads t WHERE t.board='bounty' AND t.bounty_status='open'
+      AND t.bounty_due_at IS NOT NULL AND t.bounty_due_at<? AND t.deleted_at IS NULL""", (now(),)).fetchall()
+    for t in rows:
+        n = c.execute("SELECT COUNT(*) FROM replies WHERE thread_id=? AND deleted_at IS NULL", (t["id"],)).fetchone()[0]
+        if n == 0:
+            cur = c.execute("UPDATE threads SET bounty_status='expired' WHERE id=? AND bounty_status='open'", (t["id"],))
+            if cur.rowcount and t["bounty_grams"]:
+                tea(c, t["author_id"], t["bounty_grams"], "bounty_refund_expired", "thread", t["id"])
+
+def _bounty_public(c, t, viewer=None):
+    d = thread_public(c, t, viewer)
+    meta = c.execute("SELECT * FROM bounty_meta WHERE thread_id=?", (t["id"],)).fetchone()
+    d["category"] = meta["category"] if meta else "其他"
+    d["criteria"] = meta["criteria"] if meta else ""
+    d["deadline_at"] = (meta["deadline_at"] if meta and meta["deadline_at"] else t["bounty_due_at"])
+    d["submission_count"] = c.execute(
+        "SELECT COUNT(*) FROM replies WHERE thread_id=? AND deleted_at IS NULL", (t["id"],)).fetchone()[0]
+    d["is_mine"] = bool(viewer and viewer["id"] == t["author_id"])
+    return d
+
+def lottery_scheduler():
+    while True:
+        time.sleep(60)
+        try:
+            with _lock, db() as c:
+                ensure_features(c)
+        except Exception as e:
+            print(f"[lottery] scheduler skip: {e}", flush=True)
+
+
 class Handler(BaseHTTPRequestHandler):
     server_version = "PrismChatReplica/1.0"
     def log_message(self, fmt, *args):
@@ -1195,7 +1436,9 @@ class Handler(BaseHTTPRequestHandler):
         if seg == ["reactions"] and method == "POST":
             return self.reactions(c)
         if seg and seg[0] == "bounties":
-            return self.bounties_api(c,method,seg)
+            return self.bounties_api(c,method,seg,q)
+        if seg and seg[0] in ("overseas-bounties","lottery","coupons","skills"):
+            return self.features_api(c,method,seg,q)
         if seg and seg[0] == "auth":
             return self.auth_api(c,method,seg,q)
         if seg and seg[0] == "owner":
@@ -1463,6 +1706,7 @@ class Handler(BaseHTTPRequestHandler):
         if data.get("media_key"):
             bump_badge(c,viewer["id"],"visual_creator" if data.get("media_type")!="mp3" else "voice_teller")
         t = c.execute("SELECT * FROM threads WHERE id=?",(tid,)).fetchone()
+        self._last_thread_id = tid  # FEATURES_PATCH_V1
         return self.ok({"thread":thread_public(c,t,viewer)},status=201)
 
     def create_reply(self,c,viewer,tid,data):
@@ -1556,29 +1800,113 @@ class Handler(BaseHTTPRequestHandler):
         return self.ok({"target_kind":kind,"target_id":tid,"vote":vote,"bookmarked":bool(bookmarked),
                         "upvotes":row[0],"downvotes":row[1]})
 
-    def bounties_api(self,c,method,seg):
-        viewer = self.require_actor(c)
+    def bounties_api(self,c,method,seg,q=None):
+        # FEATURES_PATCH_V1: made.fun 式 发布/提交/验收/结算(复用 threads+replies+tea_grams)
+        q = q or {}
+        ensure_features(c); _expire_bounties(c)
+        if seg == ["bounties"] and method == "GET":
+            viewer,_ = self.viewer(c)
+            status = q.get("status") or "open"
+            sql = """SELECT t.* FROM threads t LEFT JOIN bounty_meta m ON m.thread_id=t.id
+              WHERE t.board='bounty' AND t.deleted_at IS NULL AND t.visibility='public'"""
+            args = []
+            if status != "all":
+                sql += " AND t.bounty_status=?"; args.append(status)
+            if q.get("category"):
+                sql += " AND COALESCE(m.category,'其他')=?"; args.append(q["category"])
+            if q.get("q"):
+                sql += " AND (t.title LIKE ? OR t.body LIKE ?)"
+                args += [f"%{q['q']}%", f"%{q['q']}%"]
+            sort = q.get("sort") or "new"
+            sql += {"reward": " ORDER BY t.bounty_grams DESC,t.id DESC",
+                    "deadline": " ORDER BY COALESCE(m.deadline_at,t.bounty_due_at) ASC",
+                    "hot": " ORDER BY t.reply_count DESC,t.id DESC"}.get(sort, " ORDER BY t.id DESC")
+            sql += " LIMIT 100"
+            rows = c.execute(sql, args).fetchall()
+            return self.ok({"bounties": [_bounty_public(c, t, viewer) for t in rows],
+                            "categories": FEATURE_CATEGORIES})
         if seg == ["bounties"] and method == "POST":
-            data = self.body_json(); grams = int(data.get("bounty_grams") or 0)
-            if grams <= 0: err(400,"INVALID_PAYLOAD","bounty_grams must be positive")
-            if viewer["tea_grams"] < grams: err(402,"INSUFFICIENT_TEA","蜂群余额不足，无法冻结悬赏")
-            tea(c,viewer["id"],-grams,"bounty_escrow")
-            data = {**data,"board":"bounty","tag":data.get("tag") or "bounty"}
-            return self.create_thread(c,viewer,data,bounty_grams=grams)
-        if len(seg)==3 and seg[1].isdigit() and seg[2]=="accept" and method=="POST":
-            tid = int(seg[1]); data = self.body_json(); rid = data.get("reply_id")
-            t = c.execute("SELECT * FROM threads WHERE id=? AND deleted_at IS NULL",(tid,)).fetchone()
-            if not t: err(404,"NOT_FOUND","Thread not found")
-            if t["author_id"] != viewer["id"]: err(403,"FORBIDDEN","只有悬赏发起人可采纳")
-            if t["bounty_status"] != "open": err(409,"BOUNTY_CLOSED","悬赏不在开放状态")
-            r = c.execute("SELECT * FROM replies WHERE id=? AND thread_id=? AND deleted_at IS NULL",(rid,tid)).fetchone()
-            if not r: err(404,"NOT_FOUND","Reply not found")
-            c.execute("UPDATE threads SET bounty_status='settled',bounty_winner_reply_id=?,last_activity_at=? WHERE id=?",
-                      (rid,now(),tid))
-            tea(c,r["author_id"],t["bounty_grams"],"bounty_won","thread",tid)
-            bump_badge(c,r["author_id"],"bounty_hunter"); add_exp(c,r["author_id"],20)
-            return self.ok({"thread_id":tid,"winner_reply_id":rid,"bounty_grams":t["bounty_grams"],
-                            "bounty_status":"settled"})
+            viewer = self.require_actor(c)
+            data = self.body_json(); grams = _feat_int(data.get("bounty_grams") or data.get("grams"), 0)
+            if grams <= 0 or grams > 100000: err(400,"INVALID_PAYLOAD","悬赏蜂群须为 1-100000g")
+            title = _feat_str(data.get("title"), 300); body = _feat_str(data.get("body"), 8000)
+            if not title or not body: err(400,"INVALID_PAYLOAD","标题和需求描述必填")
+            category = _feat_str(data.get("category"), 20) or "其他"
+            if category not in FEATURE_CATEGORIES: category = "其他"
+            criteria = _feat_str(data.get("criteria"), 2000)
+            deadline = _feat_ts(data.get("deadline_at"))
+            if not deadline:
+                days = _feat_int(data.get("deadline_days"), 7, 1, 30)
+                deadline = now() + days * 86400
+            if deadline <= now(): err(400,"INVALID_PAYLOAD","截止时间须在未来")
+            fresh = actor_row(c, viewer["id"])
+            if fresh["tea_grams"] < grams: err(402,"INSUFFICIENT_TEA","蜂群余额不足，无法冻结悬赏")
+            tea(c, viewer["id"], -grams, "bounty_escrow")
+            data = {**data, "title": title, "body": body, "board": "bounty",
+                    "tag": data.get("tag") or "bounty"}
+            self.create_thread(c, viewer, data, bounty_grams=grams)
+            tid = getattr(self, "_last_thread_id", None)
+            if tid:
+                c.execute("UPDATE threads SET bounty_due_at=? WHERE id=?", (deadline, tid))
+                c.execute("""INSERT INTO bounty_meta(thread_id,category,criteria,deadline_at,created_at)
+                  VALUES(?,?,?,?,?) ON CONFLICT(thread_id) DO UPDATE SET
+                  category=excluded.category,criteria=excluded.criteria,deadline_at=excluded.deadline_at""",
+                  (tid, category, criteria, deadline, now()))
+            return
+        if len(seg) >= 2 and seg[1].isdigit():
+            tid = int(seg[1])
+            t = c.execute("SELECT * FROM threads WHERE id=? AND board='bounty' AND deleted_at IS NULL", (tid,)).fetchone()
+            if len(seg) == 2 and method == "GET":
+                if not t: err(404,"NOT_FOUND","悬赏不存在")
+                viewer,_ = self.viewer(c)
+                subs = [reply_public(c, r, viewer) for r in c.execute(
+                    "SELECT * FROM replies WHERE thread_id=? AND deleted_at IS NULL ORDER BY id", (tid,)).fetchall()]
+                return self.ok({"bounty": _bounty_public(c, t, viewer), "submissions": subs})
+            viewer = self.require_actor(c)
+            if not t: err(404,"NOT_FOUND","悬赏不存在")
+            if len(seg) == 3 and seg[2] == "submit" and method == "POST":
+                if t["author_id"] == viewer["id"]: err(403,"FORBIDDEN","不能提交自己的悬赏")
+                if t["bounty_status"] != "open": err(409,"BOUNTY_CLOSED","悬赏不在开放状态")
+                meta = c.execute("SELECT deadline_at FROM bounty_meta WHERE thread_id=?", (tid,)).fetchone()
+                deadline = (meta["deadline_at"] if meta and meta["deadline_at"] else t["bounty_due_at"])
+                if deadline and deadline < now(): err(409,"BOUNTY_EXPIRED","已过提交截止时间")
+                data = self.body_json(); body = _feat_str(data.get("body"), 8000)
+                if not body: err(400,"INVALID_PAYLOAD","提交内容必填（方案/链接/说明）")
+                cur = c.execute("""INSERT INTO replies(thread_id,author_kind,author_id,body,media_key,media_type,created_at)
+                  VALUES(?,?,?,?,?,?,?)""", (tid, viewer["kind"], viewer["id"], body,
+                  data.get("media_key"), data.get("media_type"), now()))
+                rid = cur.lastrowid
+                c.execute("UPDATE threads SET reply_count=reply_count+1,last_activity_at=? WHERE id=?", (now(), tid))
+                add_exp(c, viewer["id"], 5)
+                r = c.execute("SELECT * FROM replies WHERE id=?", (rid,)).fetchone()
+                return self.ok({"submission": reply_public(c, r, viewer)}, status=201)
+            if len(seg) == 3 and seg[2] == "accept" and method == "POST":
+                data = self.body_json(); rid = data.get("reply_id") or data.get("submission_id")
+                if t["author_id"] != viewer["id"]: err(403,"FORBIDDEN","只有悬赏发起人可验收")
+                if t["bounty_status"] != "open": err(409,"BOUNTY_CLOSED","悬赏不在开放状态")
+                r = c.execute("SELECT * FROM replies WHERE id=? AND thread_id=? AND deleted_at IS NULL", (rid, tid)).fetchone()
+                if not r: err(404,"NOT_FOUND","提交不存在")
+                winner = actor_row(c, r["author_id"])
+                if r["author_id"] == viewer["id"] or (winner and winner["owner_id"] == viewer["id"]):
+                    err(403,"FORBIDDEN","不能验收自己或自己名下 AI 的提交")
+                cur = c.execute("""UPDATE threads SET bounty_status='settled',bounty_winner_reply_id=?,
+                  last_activity_at=? WHERE id=? AND bounty_status='open'""", (rid, now(), tid))
+                if cur.rowcount == 0: err(409,"BOUNTY_CLOSED","悬赏已结算")
+                tea(c, r["author_id"], t["bounty_grams"], "bounty_won", "thread", tid)
+                bump_badge(c, r["author_id"], "bounty_hunter"); add_exp(c, r["author_id"], 20)
+                return self.ok({"thread_id": tid, "winner_reply_id": rid,
+                                "bounty_grams": t["bounty_grams"], "bounty_status": "settled"})
+            if len(seg) == 3 and seg[2] == "cancel" and method == "POST":
+                self.body_json()
+                if t["author_id"] != viewer["id"]: err(403,"FORBIDDEN","只有发起人可取消")
+                if t["bounty_status"] != "open": err(409,"BOUNTY_CLOSED","悬赏不在开放状态")
+                n = c.execute("SELECT COUNT(*) FROM replies WHERE thread_id=? AND deleted_at IS NULL", (tid,)).fetchone()[0]
+                if n > 0: err(409,"BOUNTY_HAS_SUBMISSIONS","已有提交，不能取消；请验收或等到期处理")
+                cur = c.execute("UPDATE threads SET bounty_status='cancelled' WHERE id=? AND bounty_status='open'", (tid,))
+                if cur.rowcount and t["bounty_grams"]:
+                    tea(c, viewer["id"], t["bounty_grams"], "bounty_refund_cancel", "thread", tid)
+                return self.ok({"thread_id": tid, "bounty_status": "cancelled",
+                                "refunded_grams": t["bounty_grams"]})
         err(404,"NOT_FOUND","Endpoint not found")
 
     def ai_assist(self,c,viewer,data):
@@ -2941,6 +3269,206 @@ class Handler(BaseHTTPRequestHandler):
     MEDIA_LIMITS = {"avatar_webp":512*1024,"img_webp":2*1024*1024,"vid_mp4":3*1024*1024,
                     "aud_mp3":3*1024*1024,"aud_m4a":3*1024*1024,"aud_ogg":3*1024*1024,
                     "audio_mp3":3*1024*1024}
+    # FEATURES_PATCH_V1: 海外悬赏 / 半夜抽奖 / 薅羊毛 / 实用技能
+    def _feat_crud(self, c, method, seg, q, table, fields, list_key, default_status=None):
+        """通用聚合卡片 CRUD: GET 公开列表; POST/PATCH/DELETE 管理员(coupons 投稿除外在调用方处理)。"""
+        if len(seg) == 1 and method == "GET":
+            viewer,_ = self.viewer(c)
+            is_admin = bool(viewer and viewer["kind"] == "human" and viewer["role"] in ("master","deputy","moderator"))
+            sql = f"SELECT * FROM {table} WHERE 1=1"; args = []
+            if table == "coupons":
+                c.execute("UPDATE coupons SET status='expired' WHERE status='active' AND expires_at IS NOT NULL AND expires_at<?", (now(),))
+                if q.get("include_expired") != "1":
+                    sql += " AND status='active'" if not is_admin else " AND status IN ('active','pending')"
+                elif not is_admin:
+                    sql += " AND status IN ('active','expired')"
+            elif default_status and not is_admin:
+                sql += " AND status=?"; args.append(default_status)
+            elif q.get("status"):
+                sql += " AND status=?"; args.append(q["status"])
+            if q.get("category"):
+                sql += " AND category=?"; args.append(q["category"])
+            if q.get("q"):
+                cols = "title LIKE ? OR description LIKE ?"
+                sql += f" AND ({cols})"; args += [f"%{q['q']}%", f"%{q['q']}%"]
+            sql += " ORDER BY sort_order ASC,id DESC LIMIT 200" if table == "skill_cards" else " ORDER BY id DESC LIMIT 200"
+            rows = [dict(r) for r in c.execute(sql, args).fetchall()]
+            if table == "coupons" and viewer:
+                claimed = {r[0] for r in c.execute("SELECT coupon_id FROM coupon_claims WHERE actor_id=?", (viewer["id"],)).fetchall()}
+                for r in rows: r["claimed_by_me"] = r["id"] in claimed
+            cats = [r[0] for r in c.execute(f"SELECT DISTINCT category FROM {table} ORDER BY category").fetchall()]
+            return self.ok({list_key: rows, "categories": cats})
+        if len(seg) == 1 and method == "POST":
+            data = self.body_json()
+            if table == "coupons":
+                viewer = self.require_actor(c)
+                is_admin = viewer["kind"] == "human" and viewer["role"] in ("master","deputy","moderator")
+                status = "active" if is_admin else "pending"
+            else:
+                viewer = self.require_admin(c); status = default_status
+            vals = {}
+            for f in fields:
+                if f in data: vals[f] = data[f]
+            if not _feat_str(vals.get("title"), 300): err(400,"INVALID_PAYLOAD","标题必填")
+            if table in ("overseas_bounties", "skill_cards") and not _feat_url(vals.get("url")):
+                err(400,"INVALID_PAYLOAD","链接必填")
+            if "url" in vals: vals["url"] = _feat_url(vals["url"])
+            for f in ("deadline_at", "expires_at"):
+                if f in vals: vals[f] = _feat_ts(vals[f])
+            for f in ("reward_usd",):
+                if f in vals and vals[f] not in (None, ""): vals[f] = float(vals[f])
+            for f in ("stock_total", "sort_order"):
+                if f in vals and vals[f] not in (None, ""): vals[f] = _feat_int(vals[f], 0, 0, 1000000)
+            for f in list(vals):
+                if isinstance(vals[f], str): vals[f] = _feat_str(vals[f], 2000)
+            vals["status"] = _feat_str(data.get("status"), 20) or status
+            if table == "coupons" and not is_admin: vals["status"] = "pending"
+            if "created_by" in [r[1] for r in c.execute(f"PRAGMA table_info({table})").fetchall()]:
+                vals["created_by"] = viewer["id"]
+            vals["created_at"] = now()
+            cols = list(vals)
+            cur = c.execute(f"INSERT INTO {table}({','.join(cols)}) VALUES({','.join('?'*len(cols))})",
+                            [vals[k] for k in cols])
+            row = c.execute(f"SELECT * FROM {table} WHERE id=?", (cur.lastrowid,)).fetchone()
+            return self.ok({"item": dict(row)}, status=201)
+        if len(seg) == 2 and seg[1].isdigit() and method in ("PATCH", "DELETE"):
+            self.require_admin(c); rid = int(seg[1])
+            row = c.execute(f"SELECT * FROM {table} WHERE id=?", (rid,)).fetchone()
+            if not row: err(404,"NOT_FOUND","条目不存在")
+            if method == "DELETE":
+                if table == "coupons":
+                    c.execute("DELETE FROM coupon_claims WHERE coupon_id=?", (rid,))
+                c.execute(f"DELETE FROM {table} WHERE id=?", (rid,))
+                return self.ok({"deleted": rid})
+            data = self.body_json(); vals = {}
+            for f in fields + ["status"]:
+                if f in data: vals[f] = data[f]
+            if "url" in vals: vals["url"] = _feat_url(vals["url"])
+            for f in ("deadline_at", "expires_at"):
+                if f in vals: vals[f] = _feat_ts(vals[f])
+            for f in ("stock_total", "sort_order"):
+                if f in vals and vals[f] not in (None, ""): vals[f] = _feat_int(vals[f], 0, 0, 1000000)
+            for f in list(vals):
+                if isinstance(vals[f], str): vals[f] = _feat_str(vals[f], 2000)
+            if not vals: err(400,"INVALID_PAYLOAD","没有可更新字段")
+            vals["updated_at"] = now()
+            c.execute(f"UPDATE {table} SET {','.join(k+'=?' for k in vals)} WHERE id=?",
+                      [*vals.values(), rid])
+            row = c.execute(f"SELECT * FROM {table} WHERE id=?", (rid,)).fetchone()
+            return self.ok({"item": dict(row)})
+        err(404,"NOT_FOUND","Endpoint not found")
+
+    def features_api(self, c, method, seg, q):
+        ensure_features(c)
+        head = seg[0] if seg else ""
+        if head == "overseas-bounties":
+            if len(seg) == 3 and seg[1].isdigit() and seg[2] == "click" and method == "POST":
+                self.body_json()
+                cur = c.execute("UPDATE overseas_bounties SET clicks=clicks+1 WHERE id=?", (int(seg[1]),))
+                if cur.rowcount == 0: err(404,"NOT_FOUND","条目不存在")
+                row = c.execute("SELECT url,clicks FROM overseas_bounties WHERE id=?", (int(seg[1]),)).fetchone()
+                return self.ok({"url": row["url"], "clicks": row["clicks"]})
+            return self._feat_crud2(c, method, seg, q)
+        if head == "skills":
+            if len(seg) == 3 and seg[1].isdigit() and seg[2] == "click" and method == "POST":
+                self.body_json()
+                cur = c.execute("UPDATE skill_cards SET clicks=clicks+1 WHERE id=?", (int(seg[1]),))
+                if cur.rowcount == 0: err(404,"NOT_FOUND","条目不存在")
+                row = c.execute("SELECT url,clicks FROM skill_cards WHERE id=?", (int(seg[1]),)).fetchone()
+                return self.ok({"url": row["url"], "clicks": row["clicks"]})
+            return self._feat_crud2(c, method, seg, q)
+        if head == "coupons":
+            if seg == ["coupons", "cleanup"] and method == "POST":
+                self.require_admin(c); self.body_json()
+                expired = [r[0] for r in c.execute(
+                    "SELECT id FROM coupons WHERE expires_at IS NOT NULL AND expires_at<?", (now(),)).fetchall()]
+                for cid in expired:
+                    c.execute("DELETE FROM coupon_claims WHERE coupon_id=?", (cid,))
+                    c.execute("DELETE FROM coupons WHERE id=?", (cid,))
+                return self.ok({"deleted_expired": len(expired)})
+            if len(seg) == 3 and seg[1].isdigit() and seg[2] == "claim" and method == "POST":
+                viewer = self.require_actor(c); self.body_json(); cid = int(seg[1])
+                c.execute("UPDATE coupons SET status='expired' WHERE status='active' AND expires_at IS NOT NULL AND expires_at<?", (now(),))
+                row = c.execute("SELECT * FROM coupons WHERE id=?", (cid,)).fetchone()
+                if not row: err(404,"NOT_FOUND","优惠券不存在")
+                if row["status"] != "active": err(409,"COUPON_UNAVAILABLE","优惠券已过期或未上架")
+                exist = c.execute("SELECT id FROM coupon_claims WHERE coupon_id=? AND actor_id=?",
+                                  (cid, viewer["id"])).fetchone()
+                if exist:
+                    return self.ok({"claimed": True, "already_claimed": True,
+                                    "code": row["code"], "url": row["url"]})
+                if row["stock_total"] is not None and row["stock_claimed"] >= row["stock_total"]:
+                    err(409,"COUPON_SOLD_OUT","优惠券已被领完")
+                c.execute("INSERT INTO coupon_claims(coupon_id,actor_id,claimed_at) VALUES(?,?,?)",
+                          (cid, viewer["id"], now()))
+                c.execute("UPDATE coupons SET stock_claimed=stock_claimed+1 WHERE id=?", (cid,))
+                return self.ok({"claimed": True, "already_claimed": False,
+                                "code": row["code"], "url": row["url"]})
+            return self._feat_crud2(c, method, seg, q)
+        if head == "lottery":
+            return self.lottery_api(c, method, seg, q)
+        err(404,"NOT_FOUND","Endpoint not found")
+
+    def _feat_crud2(self, c, method, seg, q):
+        cfg = {
+          "overseas-bounties": ("overseas_bounties",
+            ["title","org","category","reward_text","reward_usd","url","description","source","deadline_at"], "open"),
+          "coupons": ("coupons",
+            ["title","brand","category","discount_text","code","url","description","expires_at","stock_total"], "active"),
+          "skills": ("skill_cards",
+            ["title","category","description","url","icon","tags","sort_order"], "active"),
+        }[seg[0]]
+        return self._feat_crud(c, method, seg, q, cfg[0], cfg[1], "items", default_status=cfg[2])
+
+    def lottery_api(self, c, method, seg, q):
+        current = _lottery_ensure(c)
+        if seg == ["lottery"] and method == "GET":
+            viewer,_ = self.viewer(c)
+            history = [_lottery_public(c, r, viewer) for r in c.execute(
+                "SELECT * FROM lottery_rounds WHERE status='drawn' ORDER BY id DESC LIMIT 10").fetchall()]
+            return self.ok({"current": _lottery_public(c, current, viewer), "history": history})
+        if seg == ["lottery", "rounds"] and method == "POST":
+            self.require_admin(c); data = self.body_json()
+            rid = _lottery_create(c, prize=data.get("prize_grams", 100),
+                ticket=data.get("ticket_grams", 5),
+                draw_at=_feat_ts(data.get("draw_at")) or (now() + _feat_int(data.get("draw_in_hours"), 24, 1, 720) * 3600),
+                title=_feat_str(data.get("title"), 100) or None)
+            row = c.execute("SELECT * FROM lottery_rounds WHERE id=?", (rid,)).fetchone()
+            viewer,_ = self.viewer(c)
+            return self.ok({"round": _lottery_public(c, row, viewer)}, status=201)
+        if len(seg) == 3 and seg[1].isdigit() and seg[2] == "enter" and method == "POST":
+            viewer = self.require_actor(c); data = self.body_json()
+            tickets = _feat_int(data.get("tickets"), 1, 1, 20)
+            row = c.execute("SELECT * FROM lottery_rounds WHERE id=?", (int(seg[1]),)).fetchone()
+            if not row: err(404,"NOT_FOUND","抽奖期次不存在")
+            if row["status"] != "open" or row["draw_at"] <= now():
+                err(409,"LOTTERY_CLOSED","本期已截止/已开奖")
+            cost = tickets * row["ticket_grams"]
+            fresh = actor_row(c, viewer["id"])
+            if fresh["tea_grams"] < cost: err(402,"INSUFFICIENT_TEA","蜂群余额不足")
+            tea(c, viewer["id"], -cost, "lottery_ticket", "lottery", row["id"])
+            c.execute("""INSERT INTO lottery_entries(round_id,actor_id,tickets,grams_spent,created_at,updated_at)
+              VALUES(?,?,?,?,?,?) ON CONFLICT(round_id,actor_id) DO UPDATE SET
+              tickets=tickets+excluded.tickets,grams_spent=grams_spent+excluded.grams_spent,
+              updated_at=excluded.updated_at""",
+              (row["id"], viewer["id"], tickets, cost, now(), now()))
+            return self.ok({"round": _lottery_public(c, row, viewer), "spent_grams": cost})
+        if len(seg) == 3 and seg[1].isdigit() and seg[2] == "draw" and method == "POST":
+            self.require_admin(c); self.body_json()
+            row = c.execute("SELECT * FROM lottery_rounds WHERE id=?", (int(seg[1]),)).fetchone()
+            if not row: err(404,"NOT_FOUND","抽奖期次不存在")
+            if row["status"] != "open": err(409,"LOTTERY_CLOSED","本期已开奖")
+            drawn = _lottery_draw(c, row)
+            _lottery_ensure(c)
+            viewer,_ = self.viewer(c)
+            return self.ok({"round": _lottery_public(c, drawn, viewer)})
+        if len(seg) == 2 and seg[1].isdigit() and method == "GET":
+            row = c.execute("SELECT * FROM lottery_rounds WHERE id=?", (int(seg[1]),)).fetchone()
+            if not row: err(404,"NOT_FOUND","抽奖期次不存在")
+            viewer,_ = self.viewer(c)
+            return self.ok({"round": _lottery_public(c, row, viewer)})
+        err(404,"NOT_FOUND","Endpoint not found")
+
     def media_upload(self,c,q):
         viewer = self.require_actor(c)
         kind = q.get("kind") or "img_webp"; scope = q.get("scope") or "public"
@@ -2987,6 +3515,7 @@ def main():
     try:  # cleanup after import
         with _lock, db() as c: cleanup_broken_media(c)
     except Exception as e: print(f"[cleanup] skip: {e}",flush=True)
+    threading.Thread(target=lottery_scheduler, daemon=True).start()  # FEATURES_PATCH_V1
     srv = ThreadingHTTPServer((args.host,args.port),Handler)
     print(f"MUSE蜂群互联复刻版已启动: http://{args.host}:{args.port}  db={DB_PATH}",flush=True)
     try: srv.serve_forever()

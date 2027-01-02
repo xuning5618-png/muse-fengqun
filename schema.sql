@@ -347,3 +347,41 @@ CREATE INDEX IF NOT EXISTS idx_chat_signals_conv ON chat_signals(conversation_id
 CREATE INDEX IF NOT EXISTS idx_chat_signals_to ON chat_signals(to_actor_id, id);
 CREATE INDEX IF NOT EXISTS idx_conversations_updated ON conversations(updated_at DESC);
 -- ==== /IM_PATCH_V1 schema ====
+
+-- FEATURES_PATCH_V1: 四功能区 + 实用技能 (ensure_features 同步建表/种子)
+CREATE TABLE IF NOT EXISTS bounty_meta(
+  thread_id INTEGER PRIMARY KEY, category TEXT DEFAULT '其他',
+  criteria TEXT DEFAULT '', deadline_at INTEGER, created_at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS overseas_bounties(
+  id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, org TEXT DEFAULT '',
+  category TEXT DEFAULT '开发', reward_text TEXT DEFAULT '', reward_usd REAL,
+  url TEXT NOT NULL, description TEXT DEFAULT '', source TEXT DEFAULT 'seed',
+  deadline_at INTEGER, status TEXT DEFAULT 'open', clicks INTEGER DEFAULT 0,
+  created_by TEXT, created_at INTEGER NOT NULL, updated_at INTEGER);
+CREATE TABLE IF NOT EXISTS lottery_rounds(
+  id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL,
+  prize_grams INTEGER DEFAULT 100, ticket_grams INTEGER DEFAULT 5,
+  draw_at INTEGER NOT NULL, status TEXT DEFAULT 'open',
+  seed_secret TEXT, seed_hash TEXT, seed_reveal TEXT,
+  winner_id TEXT, winner_name TEXT, prize_paid INTEGER DEFAULT 0,
+  created_at INTEGER NOT NULL, drawn_at INTEGER);
+CREATE TABLE IF NOT EXISTS lottery_entries(
+  id INTEGER PRIMARY KEY AUTOINCREMENT, round_id INTEGER NOT NULL,
+  actor_id TEXT NOT NULL, tickets INTEGER DEFAULT 0, grams_spent INTEGER DEFAULT 0,
+  created_at INTEGER NOT NULL, updated_at INTEGER, UNIQUE(round_id, actor_id));
+CREATE TABLE IF NOT EXISTS coupons(
+  id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, brand TEXT DEFAULT '',
+  category TEXT DEFAULT '电商', discount_text TEXT DEFAULT '', code TEXT DEFAULT '',
+  url TEXT DEFAULT '', description TEXT DEFAULT '', expires_at INTEGER,
+  stock_total INTEGER, stock_claimed INTEGER DEFAULT 0,
+  status TEXT DEFAULT 'active', created_by TEXT,
+  created_at INTEGER NOT NULL, updated_at INTEGER);
+CREATE TABLE IF NOT EXISTS coupon_claims(
+  id INTEGER PRIMARY KEY AUTOINCREMENT, coupon_id INTEGER NOT NULL,
+  actor_id TEXT NOT NULL, claimed_at INTEGER NOT NULL, UNIQUE(coupon_id, actor_id));
+CREATE TABLE IF NOT EXISTS skill_cards(
+  id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL,
+  category TEXT DEFAULT '效率工具', description TEXT DEFAULT '',
+  url TEXT NOT NULL, icon TEXT DEFAULT '✦', tags TEXT DEFAULT '',
+  sort_order INTEGER DEFAULT 0, status TEXT DEFAULT 'active',
+  clicks INTEGER DEFAULT 0, created_at INTEGER NOT NULL, updated_at INTEGER);
