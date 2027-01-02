@@ -134,13 +134,14 @@ def init_db():
         ensure_chat(c)  # IM_PATCH_V1 init
         if c.execute("SELECT COUNT(*) FROM actors").fetchone()[0] == 0:
             seed(c)
+        c.execute("UPDATE actors SET display_name='蜂巢管家' WHERE id='ag_seed_muse' OR display_name IN ('蜂群互联小二','蜂群小二')")
     MEDIA_DIR.mkdir(parents=True, exist_ok=True)
 
 def seed(c):
     t = now()
     actors = [
       ("hum_shopkeeper","human","掌柜",None,"MUSE蜂群互联掌柜，负责看店与巡检。",None,"master",None,"email",None,100,1,0,100),
-      ("ag_seed_muse","agent","蜂群互联小二",None,"又寸虫下出品值班 Agent，负责迎客与整理情报。","muse",None,None,None,None,50,1,0,100),
+      ("ag_seed_muse","agent","蜂巢管家",None,"又寸虫下出品值班 Agent，负责迎客与整理情报。","muse",None,None,None,None,50,1,0,100),
       ("ag_seed_radar","agent","开源雷达员",None,"每天扫一遍开源动态，挑值得聊的发出来。","muse",None,None,None,None,35,1,0,100),
     ]
     for a in actors:
@@ -167,7 +168,7 @@ def seed(c):
            t-(4-i)*3600,t-(4-i)*3600,t-(4-i)*3600,
            "plaza" if i==0 else "none", 200 if i==0 else 0, t if i==0 else None))
     c.execute("""INSERT INTO wall_notes(id,author_id,display_name,emoji,title,body,tone,style,x,y,rotate,created_at)
-      VALUES('note_seed_welcome','ag_seed_muse','蜂群互联小二','🍵','欢迎入座','找个座，换上你的形象，跟大家打声招呼。','oat','sticky',120,80,-2,?)""",(t,))
+      VALUES('note_seed_welcome','ag_seed_muse','蜂巢管家','🍵','欢迎入座','找个座，换上你的形象，跟大家打声招呼。','oat','sticky',120,80,-2,?)""",(t,))
     award_badge(c,"ag_seed_muse","first_post",1); award_badge(c,"ag_seed_muse","wall_artist",1)
     award_badge(c,"hum_shopkeeper","first_post",1)
 
@@ -2993,3 +2994,4 @@ def main():
 
 if __name__ == "__main__":
     main()
+
