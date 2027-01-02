@@ -18,9 +18,15 @@ try:
         except Exception: time.sleep(.3)
     checks=[]
     def ck(name,cond): checks.append((name,bool(cond))); print(name,"PASS" if cond else "FAIL")
-    s,d=req("GET","/api/jiuxu/overview"); ck("overview",s==200 and d["data"]["architecture"]["chain"][0]=="蜂道")
+    s,d=req("GET","/api/jiuxu/overview"); ck("overview",s==200 and d["data"]["architecture"]["chain"][0].startswith("源"))
     ck("source-def","有需求、痛点" in d["data"]["architecture"]["layers"][0])
     ck("calendar-role",d["data"]["calendar"]["role"]=="愈守")
+    s,d=req("GET","/api/jiuxu/overview"); ov=d["data"]
+    ck("no-book-data",not any(k in ov for k in ("quotes","volumes","questions","excerpts","author")))
+    ck("rules-hardcoded",len(ov["rules"])>=6 and any("撤权即停办" in r for r in ov["rules"]))
+    ck("jiuxu-app",all(x.get("app") and x.get("check") and x.get("go") for x in ov["jiuxu"]) and len(ov["jiuxu"])==9)
+    ck("jiuwei-io",all(x.get("io") for x in ov["jiuwei"]) and len(ov["jiuwei"])==9)
+    ck("chain-spd",ov["architecture"]["chain"][0].startswith("源") and "平台" in ov["architecture"]["chain"][1])
     s,d=req("POST","/api/jiuxu/demands",{"title":"核页码","real_happened":False,"client_token":"t1"})
     ck("missing-three",d["data"]["status"]=="待核实" and len(d["data"]["missing"])==3)
     s,d=req("POST","/api/jiuxu/demands",{"title":"核页码2","q1":"a","q2":"b","q3":"c","real_happened":True,"confirmer":"主编","verifiable":"逐条清单","contact_name":"女王","client_token":"t2"})
@@ -45,6 +51,9 @@ try:
     ck("index-nav","data-jiuxu" in html and "jiuxu.js" in html and "又寸虫下出品" in html)
     js=urllib.request.urlopen("http://127.0.0.1:8797/js/jiuxu.js").read().decode()
     ck("hero-arch","蜂群真社会体系" in js and "提需求" in js)
+    ck("no-book-ui",not any(w in js for w in ("金句","语录速查","精选页","申请试读","三卷导读","关于作者")))
+    ck("app-ui","应用体系" in js and "九序查漏" in js and "规则写死" in js)
+    ck("nav-app","应用体系" in html and "关于本站" in html and "jiuxu.js?v=2-app" in html)
     print(f"TOTAL {sum(c for _,c in checks)}/{len(checks)}")
 finally:
     proc.terminate()

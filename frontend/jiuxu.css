@@ -1,4 +1,4 @@
-/* JIUXU_PATCH_V1 INS风 */
+/* JIUXU_APP_PATCH_V2 INS风 */
 .jx-hero{background:#fff;border:1px solid #e5e7eb;border-radius:18px;padding:22px;margin:0 0 16px}
 .jx-hero h2{font-size:28px;margin:0 0 6px;color:#111}
 .jx-hero h2 em{font-style:normal;background:linear-gradient(90deg,#feda75,#fa7e1e,#d62976,#962fbf,#4f5bd5);-webkit-background-clip:text;background-clip:text;color:transparent}
@@ -14,7 +14,6 @@
 .jx-ring{position:relative;width:260px;height:260px;margin:8px auto}
 .jx-node{position:absolute;width:64px;height:64px;margin:-32px;border-radius:50%;border:2px solid #fff;color:#fff;font-weight:700;cursor:pointer;background:linear-gradient(135deg,#fa7e1e,#d62976,#962fbf)}
 .jx-node.on{outline:3px solid #111}
-.jx-quote{font-size:17px;line-height:1.6;min-height:54px}
 .jx-tag{display:inline-block;padding:2px 9px;border-radius:999px;background:#fdf2f8;color:#be185d;font-size:12px;margin:2px}
 .jx-btn{background:linear-gradient(90deg,#fa7e1e,#d62976,#962fbf);color:#fff;border:0;border-radius:999px;padding:9px 18px;cursor:pointer;font-weight:700}
 .jx-btn.ghost{background:#fff;color:#111;border:1px solid #ddd}
@@ -34,3 +33,4 @@
 .jx-arch{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin:10px 0}
 .jx-arch b{border:1px solid #e5e7eb;border-radius:12px;padding:8px 12px;background:#fff}
 .jx-arch i{color:#d62976;font-style:normal;font-weight:700}
+.jx-check{width:16px;height:16px;accent-color:#d62976;vertical-align:-2px}

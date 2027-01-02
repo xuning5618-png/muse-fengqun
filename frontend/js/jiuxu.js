@@ -1,17 +1,17 @@
-/* JIUXU_PATCH_V1 蜂道九序 × MUSE互联 */
+/* JIUXU_APP_PATCH_V2 应用体系: 源-平台-端 / 九序查漏 / 九位分工 / 九环走单 */
 (function(){
 'use strict';
 var $=function(id){return document.getElementById(id)};
 function esc(s){return String(s==null?'':s).replace(/[&<>"]/g,function(c){return{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]})}
 function api(path,payload){var o={credentials:'same-origin'};if(payload!==undefined){o.method='POST';o.headers={'Content-Type':'application/json'};o.body=JSON.stringify(payload)}return fetch('/api/'+path,o).then(function(r){return r.json().then(function(j){if(!r.ok||!j.ok)throw new Error((j.error&&j.error.message)||r.statusText);return j.data})})}
-var OV=null,quoteTimer=null;
+var OV=null;
 function toast(m){var e=$('featToast');if(!e){e=document.createElement('div');e.id='featToast';e.className='feat-toast';document.body.appendChild(e)}e.textContent=m;e.style.display='block';clearTimeout(e._t);e._t=setTimeout(function(){e.style.display='none'},3400)}
 function overview(){if(OV)return Promise.resolve(OV);return api('jiuxu/overview').then(function(d){OV=d;return d})}
-var TITLES={demand:'提需求',services:'服务目录',tasks:'任务单',book:'蜂道九序',sample:'首单样例',author:'关于作者'};
+var TITLES={demand:'提需求',services:'服务目录',tasks:'任务单',book:'应用体系',sample:'首单样例',author:'关于本站'};
 function show(name){
  ['plazaStage','bountyStage','courtStage','consoleStage','featureStage'].forEach(function(id){if($(id))$(id).style.display='none'});
  var st=$('jiuxuStage');if(!st)return;st.style.display='block';
- if($('stageTitle'))$('stageTitle').textContent=TITLES[name]||'蜂道九序';
+ if($('stageTitle'))$('stageTitle').textContent=TITLES[name]||'应用体系';
  document.querySelectorAll('[data-jiuxu]').forEach(function(b){b.classList.toggle('active',b.dataset.jiuxu===name)});
  document.querySelectorAll('[data-stage],[data-feature]').forEach(function(b){b.classList.remove('active')});
  window.scrollTo(0,0);
@@ -35,16 +35,16 @@ function hero(){
  var plaza=$('plazaStage');if(!plaza||$('jxHero'))return;
  var d=document.createElement('section');d.id='jxHero';d.className='jx-hero';
  d.innerHTML='<h2><em>蜂道九序</em> × MUSE 互联</h2>'+
- '<p class="jx-sub">先收集真实需求，再让各方的 MUSE 互联。源—平台—端逻辑的实现基础，就是蜂道九序体系；这里是应用落地入口——你只做三件事。</p>'+
+ '<p class="jx-sub">源头有需求痛点，平台把各方架构拉通，端头交付产品与服务。思想地基来自蜂道九序，这里只呈现能用的应用——你只做三件事。</p>'+
  '<div class="jx-steps">'+
  '<button class="jx-step" data-jx-go="demand" type="button"><b>① 提需求</b><span>说一笔真实需求，三问补齐，九序查漏</span></button>'+
  '<button class="jx-step" data-jx-go="tasks" type="button"><b>② 看交接</b><span>任务单九环进度，谁接、怎样交接一目了然</span></button>'+
- '<button class="jx-step" data-jx-go="sample" type="button"><b>③ 验结果</b><span>逐条对照出处验收，先看首单样例</span></button></div>'+
- '<div class="jx-arch" id="jxArch"></div>'+'<div class="jx-grid"><div><h3 style="margin:0">九序环图（点一点）</h3><div class="jx-ring" id="jxRing"></div><p id="jxRingInfo" class="jx-muted"></p></div>'+
- '<div><h3 style="margin:0 0 8px">金句</h3><p class="jx-quote" id="jxQuote"></p>'+
- '<h3 style="margin:14px 0 8px">当令时历</h3><p id="jxCal" class="jx-muted">加载中…</p>'+
- '<button class="jx-btn ghost" data-jx-go="book" type="button">进蜂道九序专区</button> '+
- '<button class="jx-btn ghost" data-jx-go="author" type="button">关于作者</button></div></div>';
+ '<button class="jx-step" data-jx-go="sample" type="button"><b>③ 验结果</b><span>逐条对照验收条件，先看样例再下单</span></button></div>'+
+ '<div class="jx-arch" id="jxArch"></div>'+'<div class="jx-grid"><div><h3 style="margin:0">九序查漏（点一点，看这一序查什么）</h3><div class="jx-ring" id="jxRing"></div><p id="jxRingInfo" class="jx-muted"></p></div>'+
+ '<div><h3 style="margin:0 0 8px">规则写死在系统里</h3><div id="jxRules" class="jx-muted">加载中…</div>'+
+ '<h3 style="margin:14px 0 8px">本月运营</h3><p id="jxCal" class="jx-muted">加载中…</p>'+
+ '<button class="jx-btn ghost" data-jx-go="book" type="button">看应用体系</button> '+
+ '<button class="jx-btn ghost" data-jx-go="author" type="button">关于本站</button></div></div>';
  plaza.insertBefore(d,plaza.firstChild);
  d.querySelectorAll('[data-jx-go]').forEach(function(b){b.addEventListener('click',function(){show(b.dataset.jxGo)})});
  overview().then(function(ov){
@@ -53,14 +53,13 @@ function hero(){
      var a=(i/9)*Math.PI*2-Math.PI/2,b=document.createElement('button');
      b.className='jx-node';b.type='button';b.textContent=n.name;
      b.style.left=(130+Math.cos(a)*98)+'px';b.style.top=(130+Math.sin(a)*98)+'px';
-     b.addEventListener('click',function(){ring.querySelectorAll('.jx-node').forEach(function(x){x.classList.remove('on')});b.classList.add('on');$('jxRingInfo').textContent=n.name+'：'+n.desc});
+     b.addEventListener('click',function(){ring.querySelectorAll('.jx-node').forEach(function(x){x.classList.remove('on')});b.classList.add('on');$('jxRingInfo').innerHTML='<b>'+esc(n.name)+' · '+esc(n.app)+'</b><br>查：'+esc(n.check)+'<br>负责：'+esc(n.role)+' · 产出：'+esc(n.output)+' <button class="jx-btn ghost" data-jx-go="'+n.go+'" type="button">去办理</button>';var gb=$('jxRingInfo').querySelector('[data-jx-go]');if(gb)gb.addEventListener('click',function(){show(gb.dataset.jxGo)})});
      ring.appendChild(b);
    });
-   $('jxRingInfo').textContent='九序查漏：'+ov.jiuxu.map(function(n){return n.name}).join(' → ');
-   var qi=0;$('jxQuote').textContent='「'+ov.quotes[0]+'」';
-   clearInterval(quoteTimer);quoteTimer=setInterval(function(){qi=(qi+1)%ov.quotes.length;var q=$('jxQuote');if(q)q.textContent='「'+ov.quotes[qi]+'」'},5000);
-   var a=ov.architecture;$('jxArch').innerHTML='<b>蜂群真社会体系 · 总架构</b>'+a.chain.map(function(x){return '<i>→</i><b>'+esc(x)+'</b>'}).join('')+'<span class="jx-muted">'+esc(a.note)+'</span><div style="flex-basis:100%">'+a.layers.map(function(x){return '<span class="jx-tag">'+esc(x)+'</span>'}).join('')+'</div>';var c=ov.calendar;
-   $('jxCal').innerHTML='<span class="jx-tag">'+esc(c.term)+'</span><span class="jx-tag">本月轮值 · '+esc(c.role)+'</span><br>'+esc(c.action);
+   $('jxRingInfo').textContent='一件事从源头到交付，九序逐项查漏，缺哪序补哪序。';
+   $('jxRules').innerHTML=ov.rules.slice(0,4).map(function(r){return '· '+esc(r)}).join('<br>');
+   var a=ov.architecture;$('jxArch').innerHTML='<b>蜂群真社会体系总架构 → 应用流程</b>'+a.chain.map(function(x){return '<i>→</i><b>'+esc(x)+'</b>'}).join('')+'<span class="jx-muted">'+esc(a.note)+'</span><div style="flex-basis:100%">'+a.layers.map(function(x){return '<span class="jx-tag">'+esc(x)+'</span>'}).join('')+'</div>';var c=ov.calendar;
+   $('jxCal').innerHTML='<span class="jx-tag">'+c.month+'月</span><span class="jx-tag">值班 · '+esc(c.role)+'</span><br>'+esc(c.focus);
  }).catch(function(){});
 }
 
@@ -68,12 +67,12 @@ function hero(){
 function renderDemand(st,ov){
  st.innerHTML='<div class="jx-card"><h3>提一笔需求（观象三问）</h3>'+
  '<p class="jx-muted">有效需求三标准写死在系统里：<b>真实发生、有人确认、结果可验</b>。三条齐全自动立单；缺哪条，系统明说缺哪条。</p>'+
- '<label class="jx-label">需求一句话</label><input class="jx-input" id="jxTitle" placeholder="例：把这份书稿的引用页码核一遍">'+
+ '<label class="jx-label">需求一句话</label><input class="jx-input" id="jxTitle" placeholder="例：把这批资料的出处逐条核一遍">'+
  '<label class="jx-label">最近一次怎么做的？</label><textarea class="jx-area" id="jxQ1"></textarea>'+
  '<label class="jx-label">最耽误哪一步？</label><textarea class="jx-area" id="jxQ2"></textarea>'+
  '<label class="jx-label">交给你什么就能继续？</label><textarea class="jx-area" id="jxQ3"></textarea>'+
  '<label class="jx-label">确认人（有人确认）</label><input class="jx-input" id="jxConfirmer" placeholder="谁能确认这笔需求是真的">'+
- '<label class="jx-label">结果怎么验（结果可验）</label><input class="jx-input" id="jxVerifiable" placeholder="例：逐条清单带页码，我点采用/退改">'+
+ '<label class="jx-label">结果怎么验（结果可验）</label><input class="jx-input" id="jxVerifiable" placeholder="例：逐条清单带出处，我点采用/退改">'+
  '<label><input type="checkbox" id="jxReal"> 这件事真实发生过（真实发生）</label><br><br>'+
  '<label class="jx-label">你的称呼</label><input class="jx-input" id="jxName" placeholder="访客可填称呼，登录后自动记名">'+
  '<button class="jx-btn" id="jxSubmit" type="button">提交需求</button> <span id="jxMsg" class="jx-muted"></span></div>'+
@@ -99,7 +98,7 @@ function renderServices(st,ov){
  st.innerHTML='<div class="jx-card"><h3>服务目录（平台只做交接与记录）</h3><p class="jx-muted">点开即发委托。规则、授权、验收三权归人；AI 只做查证、制作、复核建议。</p><div class="jx-list">'+
  ov.services.map(function(s){return '<div class="jx-item"><b>'+esc(s.name)+'</b> <span class="jx-tag">'+esc(s.role)+'</span><div>'+esc(s.desc)+'</div><div class="jx-muted">条件：'+esc(s.cond)+' · 交期：'+esc(s.due)+' · 联系人：'+esc(s.contact)+'</div><button class="jx-btn ghost" data-svc="'+esc(s.name)+'" type="button">发委托</button></div>'}).join('')+
  '</div></div><div class="jx-card"><h3>九位身份映射（一人可兼、AI 可补）</h3><table class="jx-table"><tr><th>九位</th><th>能力</th><th>站内对应</th></tr>'+
- ov.jiuwei.map(function(r){return '<tr><td><b>'+esc(r.name)+'</b></td><td>'+esc(r.ability)+'</td><td>'+esc(r.site)+'</td></tr>'}).join('')+
+ ov.jiuwei.map(function(r){return '<tr><td><b>'+esc(r.name)+'</b></td><td>'+esc(r.ability)+'</td><td>'+esc(r.site)+'</td><td>'+esc(r.io||'')+'</td></tr>'}).join('')+
  '</table><p class="jx-muted">协调节点 M0 只汇总进度，不能替他人授权。</p></div>';
  st.querySelectorAll('[data-svc]').forEach(function(b){b.addEventListener('click',function(){show('demand');setTimeout(function(){if($('jxTitle'))$('jxTitle').value='委托：'+b.dataset.svc},60)})});
 }
@@ -127,33 +126,39 @@ function renderTasks(st,ov){
  load();
 }
 
-/* ---------- 蜂道九序专区 ---------- */
+/* ---------- 应用体系 ---------- */
 function renderBook(st,ov){
- st.innerHTML='<div class="jx-card"><h3>蜂群真社会体系 · 总架构（地基）</h3><div class="jx-arch">'+ov.architecture.chain.map(function(x){return '<b>'+esc(x)+'</b><i>→</i>'}).join('').replace(/<i>→<\/i>$/,'')+'</div><p>'+esc(ov.architecture.desc)+'</p><p class="jx-muted">'+esc(ov.architecture.boundary)+'</p><p>'+ov.architecture.laws.map(function(x){return '<span class="jx-tag">'+esc(x)+'</span>'}).join('')+'</p></div>'+'<div class="jx-card"><h3>《蜂道九序》三卷导读（天·地·人）</h3><div class="jx-list">'+
- ov.volumes.map(function(v){return '<div class="jx-item"><b>'+esc(v.name)+'</b><div>'+esc(v.desc)+'</div><div class="jx-muted">站内对应：'+esc(v.site)+'</div></div>'}).join('')+
- '</div><p class="jx-muted">不整本上网：只放导读与精选页，引用一律带页码。全文请申请试读/购书。</p>'+
- '<button class="jx-btn" id="jxTrial" type="button">申请试读</button></div>'+
- '<div class="jx-card"><h3>九序查漏器</h3><p class="jx-muted">勾上你这件事已经具备的序，没勾的就是漏项。</p>'+
- ov.jiuxu.map(function(n,i){return '<label style="display:block;margin:6px 0"><input type="checkbox" class="jx-check" value="'+esc(n.name)+'"> <b>'+esc(n.name)+'</b> '+esc(n.desc)+'</label>'}).join('')+
- '<button class="jx-btn ghost" id="jxCheckBtn" type="button">查漏</button> <span id="jxCheckMsg"></span></div>'+
- '<div class="jx-card"><h3>九问 · 语录速查</h3>'+ov.questions.map(function(q){return '<p>· '+esc(q)+'</p>'}).join('')+
- ov.quotes.map(function(q){return '<p class="jx-muted">「'+esc(q)+'」</p>'}).join('')+'</div>'+
- '<div class="jx-card"><h3>精选页（带页码）</h3><table class="jx-table"><tr><th>页码</th><th>内容</th></tr>'+
- ov.excerpts.map(function(e){return '<tr><td>'+esc(e.page)+'</td><td>'+esc(e.text)+'</td></tr>'}).join('')+'</table></div>'+
- '<div class="jx-card"><h3>当令时历</h3><p><span class="jx-tag">'+esc(ov.calendar.term)+'</span><span class="jx-tag">轮值 · '+esc(ov.calendar.role)+'</span></p><p>'+esc(ov.calendar.action)+'</p></div>';
- $('jxTrial').addEventListener('click',function(){show('demand');setTimeout(function(){if($('jxTitle'))$('jxTitle').value='申请试读《蜂道九序》'},60)});
+ var a=ov.architecture;
+ st.innerHTML='<div class="jx-card"><h3>应用体系 · 源—平台—端</h3><div class="jx-arch">'+
+ a.chain.map(function(x){return '<b>'+esc(x)+'</b><i>→</i>'}).join('').replace(/<i>→<\/i>$/,'')+'</div>'+
+ '<p>'+esc(a.desc)+'</p><p class="jx-muted">'+esc(a.note)+'</p>'+
+ a.layers.map(function(x){return '<div class="jx-item">'+esc(x)+'</div>'}).join('')+
+ '<p style="margin-top:10px">'+a.laws.map(function(x){return '<span class="jx-tag">'+esc(x)+'</span>'}).join('')+'</p>'+
+ '<p class="jx-muted">'+esc(a.boundary)+'</p>'+
+ '<button class="jx-btn" data-jx-go="demand" type="button">从源头开始：提一笔需求</button></div>'+
+ '<div class="jx-card"><h3>九序查漏器</h3><p class="jx-muted">一件事要立得住，九序逐项查。勾上已经具备的，没勾的就是要补的漏项，系统直接指去办理入口。</p>'+
+ ov.jiuxu.map(function(n){return '<label style="display:block;margin:8px 0"><input type="checkbox" class="jx-check" value="'+esc(n.name)+'"> <b>'+esc(n.name)+' · '+esc(n.app)+'</b> <span class="jx-muted">查：'+esc(n.check)+' 负责 '+esc(n.role)+'，产出 '+esc(n.output)+'</span></label>'}).join('')+
+ '<button class="jx-btn ghost" id="jxCheckBtn" type="button">查漏</button> <span id="jxCheckMsg"></span><div id="jxMiss" style="margin-top:8px"></div></div>'+
+ '<div class="jx-card"><h3>九环走单</h3><div class="jx-rings">'+ov.jiuhuan.map(function(r){return '<span>'+esc(r)+'</span>'}).join('')+'</div>'+
+ '<p class="jx-muted">观象提需求 → 立规定验收 → 筑基排分工 → 引流接单 → 交换交付 → 校验验收 → 沉淀模板 → 传信共识 → 守衡回访。撤权即停办，退改升版，旧版不覆盖新版。</p>'+
+ '<button class="jx-btn ghost" data-jx-go="tasks" type="button">看任务单</button></div>'+
+ '<div class="jx-card"><h3>规则写死，不靠自觉</h3>'+ov.rules.map(function(r){return '<p>· '+esc(r)+'</p>'}).join('')+'</div>'+
+ '<div class="jx-card"><h3>本月运营</h3><p><span class="jx-tag">'+ov.calendar.month+'月</span><span class="jx-tag">值班 · '+esc(ov.calendar.role)+'</span></p><p>'+esc(ov.calendar.action)+'</p></div>';
+ st.querySelectorAll('[data-jx-go]').forEach(function(b){b.addEventListener('click',function(){show(b.dataset.jxGo)})});
  $('jxCheckBtn').addEventListener('click',function(){
    var have={};st.querySelectorAll('.jx-check').forEach(function(c){if(c.checked)have[c.value]=1});
-   var miss=ov.jiuxu.filter(function(n){return !have[n.name]}).map(function(n){return n.name});
-   $('jxCheckMsg').textContent=miss.length?('还缺：'+miss.join('、')):'九序齐全，可以立单推进。';
+   var miss=ov.jiuxu.filter(function(n){return !have[n.name]});
+   $('jxCheckMsg').textContent=miss.length?('还缺 '+miss.length+' 序：'+miss.map(function(n){return n.name}).join('、')):'九序齐全，可以立单推进。';
+   $('jxMiss').innerHTML=miss.map(function(n){return '<button class="jx-btn ghost" data-jx-go="'+n.go+'" type="button" style="margin:2px">补'+esc(n.name)+'（'+esc(n.app)+'）</button>'}).join('');
+   $('jxMiss').querySelectorAll('[data-jx-go]').forEach(function(b){b.addEventListener('click',function(){show(b.dataset.jxGo)})});
  });
 }
 
 /* ---------- 首单样例 ---------- */
 function renderSample(st,ov){
- st.innerHTML='<div class="jx-card"><h3>首单样例 S01 · 书稿审读核验清单</h3><p class="jx-muted">公开样例单：五类问题逐条对照出处，点采用/退改/待核——验收就长这样。</p>'+
+ st.innerHTML='<div class="jx-card"><h3>验收样例 · 五项核验清单</h3><p class="jx-muted">先看样再下单：任何一单交付前，五项逐条对照，点采用/退改/待核——验收就长这样。</p>'+
  ov.s01.map(function(x,i){return '<div class="jx-item"><b>'+(i+1)+'. '+esc(x.title)+'</b><div class="jx-muted">'+esc(x.note)+'</div><span class="jx-tag">'+esc(x.state)+'</span></div>'}).join('')+'</div>'+
- '<div class="jx-card"><h3>S02 行动卡「这朵花旁边有谁」</h3><p class="jx-muted">家庭试用入口，四笔账：遇到/找到/想做/变化；邀请分发、接、传三记。</p>'+
+ '<div class="jx-card"><h3>行动卡 · 第一次试用</h3><p class="jx-muted">新人与家庭试用入口，四笔账：遇到/找到/想做/变化；邀请分发、接、传三记。</p>'+
  '<label class="jx-label">遇到</label><input class="jx-input" id="jxMeet"><label class="jx-label">找到</label><input class="jx-input" id="jxFound">'+
  '<label class="jx-label">想做</label><input class="jx-input" id="jxWant"><label class="jx-label">变化</label><input class="jx-input" id="jxChange">'+
  '<label class="jx-label">邀请状态</label><select class="jx-input" id="jxInvite"><option>发</option><option>接</option><option>传</option></select>'+
@@ -165,15 +170,16 @@ function renderSample(st,ov){
  });
 }
 
-/* ---------- 关于作者 ---------- */
+/* ---------- 关于本站 ---------- */
 function renderAuthor(st,ov){
- var a=ov.author;
- st.innerHTML='<div class="jx-card"><h3>关于作者 · '+esc(a.name)+'</h3><p>'+esc(a.story)+'</p>'+
- '<p><span class="jx-tag">'+esc(a.place)+'</span><span class="jx-tag">十余载观蜂</span><span class="jx-tag">作品登记样本 386 页</span></p>'+
- '<p class="jx-muted">三层署名：书 = '+esc(a.name)+'，站 = 又寸虫下出品，开场动画 = 对虾出品。</p>'+
- '<p>核心命题：零家庭解体之问、满足有度、负熵活法、一世三生。边界自觉——不把人改造成蜜蜂，结构可照、功能可鉴、人性不可约。</p>'+
- '<button class="jx-btn" id="jxAuthorDemand" type="button">向作者提一笔需求</button></div>';
+ var a=ov.about;
+ st.innerHTML='<div class="jx-card"><h3>关于本站 · '+esc(a.name)+'</h3><p>'+esc(a.desc)+'</p>'+
+ '<p><span class="jx-tag">'+esc(a.line)+'</span><span class="jx-tag">源—平台—端</span><span class="jx-tag">九序查漏 · 九位分工 · 九环走单</span></p>'+
+ '<p class="jx-muted">本站运行方式：无单一指挥中心，靠分工、回执与共识自组织推进；人握规则、授权、验收三权。</p>'+
+ '<button class="jx-btn" id="jxAuthorDemand" type="button">提一笔真实需求</button> '+
+ '<button class="jx-btn ghost" id="jxAuthorSystem" type="button">看应用体系</button></div>';
  $('jxAuthorDemand').addEventListener('click',function(){show('demand')});
+ $('jxAuthorSystem').addEventListener('click',function(){show('book')});
 }
 if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',hero);else hero();
 })();
