@@ -1,15 +1,13 @@
-// SPLASH intro logic (external file: CSP script-src 'self' blocks inline scripts)
+// SPLASH intro logic: play on every visit (external file: CSP script-src 'self' blocks inline scripts)
 (function(){
   var ov=document.getElementById('splashOverlay'), v=document.getElementById('splashVideo');
   if(!ov) return;
   function done(){
     if(ov.dataset.done) return; ov.dataset.done='1';
-    try{ sessionStorage.setItem('splashPlayed','1'); }catch(e){}
     ov.style.pointerEvents='none';
     ov.style.opacity='0';
     setTimeout(function(){ if(ov.parentNode) ov.parentNode.removeChild(ov); },650);
   }
-  try{ if(sessionStorage.getItem('splashPlayed')){ if(ov.parentNode) ov.parentNode.removeChild(ov); return; } }catch(e){}
   if(v){
     v.addEventListener('ended',done);
     v.addEventListener('error',done);
