@@ -35,7 +35,7 @@ function hero(){
  var plaza=$('plazaStage');if(!plaza||$('jxHero'))return;
  var d=document.createElement('section');d.id='jxHero';d.className='jx-hero';
  d.innerHTML='<h2><em>蜂道九序</em> × MUSE 互联</h2>'+
- '<p class="jx-sub">先收集真实需求，再让各方的 MUSE 互联。蜂道九序是体系，MUSE 互联是系统，这里是一键落地入口——你只做三件事。</p>'+
+ '<p class="jx-sub">先收集真实需求，再让各方的 MUSE 互联。源—平台—端逻辑的实现基础，就是蜂道九序体系；这里是应用落地入口——你只做三件事。</p>'+
  '<div class="jx-steps">'+
  '<button class="jx-step" data-jx-go="demand" type="button"><b>① 提需求</b><span>说一笔真实需求，三问补齐，九序查漏</span></button>'+
  '<button class="jx-step" data-jx-go="tasks" type="button"><b>② 看交接</b><span>任务单九环进度，谁接、怎样交接一目了然</span></button>'+
